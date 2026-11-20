@@ -31,7 +31,7 @@ import (
 )
 
 const pluginID = "provider-balances"
-const pluginVersion = "0.4.2"
+const pluginVersion = "0.4.3"
 const pluginRepository = "https://github.com/mrzlab630/provider-balances-plugin"
 const apiPath = "/v0/management/provider-balances"
 const resourcePath = "/v0/resource/plugins/provider-balances"

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -29,6 +28,16 @@ type newAPIResponse struct {
 }
 
 var errAuthorization = errors.New("Доступ отклонён: обновите токен/cookie и проверьте New-Api-User")
+
+var newAPIErrors = responseErrors{
+	network:      errors.New("Не удалось связаться с поставщиком: проверьте URL, сеть и сертификат"),
+	unauthorized: errAuthorization,
+	forbidden:    errAuthorization,
+	rateLimited:  errors.New("Поставщик ограничил частоту запросов. Повторите позже"),
+	redirect:     errors.New("Поставщик перенаправляет запрос. Укажите конечный URL сайта"),
+	status:       errors.New("API поставщика вернул ошибку. Проверьте URL и доступность API"),
+	invalid:      errors.New("Получен некорректный ответ: ожидался JSON New API, возможна защита сайта"),
+}
 
 type displaySettings struct {
 	QuotaPerUnit   float64 `json:"quota_per_unit"`
@@ -56,14 +65,9 @@ func fetchBalance(ctx context.Context, provider provider) (*balance, error) {
 	if provider.APIType == apiTypeAnyModel {
 		return fetchAnyModelBalance(ctx, provider)
 	}
-	client := &http.Client{
-		Timeout:       20 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, provider.URL+"/api/user/self", nil)
+	req, err := newJSONRequest(ctx, http.MethodGet, provider.URL+"/api/user/self", nil)
 	if err != nil {
-		return nil, errors.New("Некорректный URL поставщика")
+		return nil, errInvalidProviderURL
 	}
 	if provider.AuthMode == "cookie" {
 		req.Header.Set("Cookie", provider.Token)
@@ -71,15 +75,14 @@ func fetchBalance(ctx context.Context, provider provider) (*balance, error) {
 		req.Header.Set("Authorization", "Bearer "+provider.Token)
 		// Keep browser challenge/device cookies from a complete refresh header,
 		// but never send the HttpOnly refresh credential to /api/user/self.
-		if auxiliary := withoutCookie(provider.RefreshCookieHeader, refreshCookieName); auxiliary != "" {
+		if auxiliary := withCookie(provider.RefreshCookieHeader, refreshCookieName, ""); auxiliary != "" {
 			req.Header.Set("Cookie", auxiliary)
 		}
 	}
 	if provider.UserID != "" {
 		req.Header.Set("New-Api-User", provider.UserID)
 	}
-	req.Header.Set("Accept", "application/json")
-	self, err := getNewAPI(client, req)
+	self, _, err := requestNewAPI(req)
 	if err != nil {
 		return nil, err
 	}
@@ -90,12 +93,11 @@ func fetchBalance(ctx context.Context, provider provider) (*balance, error) {
 		return nil, errors.New("В ответе /api/user/self нет числового поля data.quota")
 	}
 	result := &balance{Quota: *user.Quota, Amount: *user.Quota, Unit: "quota", CheckedAt: time.Now().UTC()}
-	statusReq, err := http.NewRequestWithContext(ctx, http.MethodGet, provider.URL+"/api/status", nil)
+	statusReq, err := newJSONRequest(ctx, http.MethodGet, provider.URL+"/api/status", nil)
 	if err != nil {
-		return nil, errors.New("Некорректный URL поставщика")
+		return nil, errInvalidProviderURL
 	}
-	statusReq.Header.Set("Accept", "application/json")
-	status, err := getNewAPI(client, statusReq)
+	status, _, err := requestNewAPI(statusReq)
 	var settings displaySettings
 	if err != nil || json.Unmarshal(status.Data, &settings) != nil {
 		result.Warning = "Валютные настройки /api/status недоступны. Показана исходная квота"
@@ -138,31 +140,16 @@ func fetchBalance(ctx context.Context, provider provider) (*balance, error) {
 	return result, nil
 }
 
-func getNewAPI(client *http.Client, req *http.Request) (newAPIResponse, error) {
-	out, _, err := requestNewAPI(client, req)
-	return out, err
-}
-
-func requestNewAPI(client *http.Client, req *http.Request) (newAPIResponse, []*http.Cookie, error) {
+// requestNewAPI decodes a New API {success, data, code} reply and returns the
+// cookies it set (used for refresh-cookie rotation).
+func requestNewAPI(req *http.Request) (newAPIResponse, []*http.Cookie, error) {
 	var out newAPIResponse
-	response, err := client.Do(req)
+	body, cookies, err := doProviderRequest(req, newAPIErrors)
 	if err != nil {
-		return out, nil, errors.New("Не удалось связаться с поставщиком: проверьте URL, сеть и сертификат")
+		return out, nil, err
 	}
-	defer response.Body.Close()
-	switch {
-	case response.StatusCode == 401 || response.StatusCode == 403:
-		return out, nil, errAuthorization
-	case response.StatusCode == 429:
-		return out, nil, errors.New("Поставщик ограничил частоту запросов. Повторите позже")
-	case response.StatusCode >= 300 && response.StatusCode < 400:
-		return out, nil, errors.New("Поставщик перенаправляет запрос. Укажите конечный URL сайта")
-	case response.StatusCode < 200 || response.StatusCode >= 300:
-		return out, nil, errors.New("API поставщика вернул ошибку. Проверьте URL и доступность API")
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, (1<<20)+1))
-	if err != nil || len(body) > 1<<20 || json.Unmarshal(body, &out) != nil {
-		return out, nil, errors.New("Получен некорректный ответ: ожидался JSON New API, возможна защита сайта")
+	if json.Unmarshal(body, &out) != nil {
+		return out, nil, newAPIErrors.invalid
 	}
 	if out.Success == nil || !*out.Success {
 		if out.Code == "AUTH_TOKEN_EXPIRED" || out.Code == "AUTH_UNAUTHORIZED" {
@@ -170,7 +157,7 @@ func requestNewAPI(client *http.Client, req *http.Request) (newAPIResponse, []*h
 		}
 		return out, nil, errors.New("New API отклонил запрос: проверьте токен/cookie и New-Api-User")
 	}
-	return out, response.Cookies(), nil
+	return out, cookies, nil
 }
 
 func finite(value float64) bool { return !math.IsNaN(value) && !math.IsInf(value, 0) }

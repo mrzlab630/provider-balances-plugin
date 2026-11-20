@@ -1,5 +1,7 @@
 """Shared checks for install-local.py and update-local.py."""
+import datetime
 import grp
+import hashlib
 import os
 from pathlib import Path
 import pwd
@@ -16,6 +18,34 @@ DEFAULT_LIBRARY = REPOSITORY / 'build' / LIBRARY_NAME
 
 def fail(message):
     sys.exit('error: ' + message)
+
+
+def add_common_arguments(parser):
+    parser.add_argument('--root', type=Path, default=REPOSITORY.parent,
+                        help='CLIProxyAPI installation directory (default: parent of this repository)')
+    parser.add_argument('--source', type=Path, default=DEFAULT_LIBRARY,
+                        help='Built shared library (default: build/%s in this repository)' % LIBRARY_NAME)
+
+
+def common_paths(args):
+    """Return (root, source, target) for the parsed common arguments."""
+    root = args.root.expanduser().resolve()
+    # No resolve(): the library is opened without following a final symlink.
+    source = args.source.expanduser().absolute()
+    return root, source, root / 'plugins/linux/amd64' / LIBRARY_NAME
+
+
+def sha256(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def create_backup_dir(root, prefix):
+    """Create a new mode-0700 backup directory under ROOT/operations; the
+    random suffix keeps two runs within one second apart."""
+    operations = root / 'operations'
+    operations.mkdir(mode=0o700, exist_ok=True)
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    return Path(tempfile.mkdtemp(prefix=f'{prefix}-{stamp}-', dir=operations))
 
 
 def plugin_version():

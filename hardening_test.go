@@ -77,10 +77,7 @@ func TestDefaultDataFileLimitFitsMaximumProviders(t *testing.T) {
 }
 
 func TestProviderNameLimitCountsCharacters(t *testing.T) {
-	store, err := openStore(filepath.Join(t.TempDir(), "providers.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := newTestStore(t)
 	// 200 Cyrillic characters are 400 bytes; the form allows them (maxlength=200).
 	if _, err := store.save(provider{Name: strings.Repeat("Ж", 200), URL: "https://example.com", AuthMode: "cookie", Token: "a=b"}); err != nil {
 		t.Fatalf("200-character name rejected: %v", err)

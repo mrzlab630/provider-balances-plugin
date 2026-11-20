@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -67,10 +66,7 @@ func TestCurrencySelectionPersistsWithoutChangingBalance(t *testing.T) {
 }
 
 func TestCurrencyValidationAndIndependentProviders(t *testing.T) {
-	store, err := openStore(filepath.Join(t.TempDir(), "providers.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	store := newTestStore(t)
 	p := provider{Name: "Provider", URL: "https://example.com", AuthMode: "bearer", Token: "secret"}
 	for _, tc := range []struct{ currency, custom string }{
 		{"FAKE", ""}, {"CUSTOM", ""}, {"CUSTOM", "   "},
@@ -110,14 +106,13 @@ func TestMissingCurrencyDoesNotAssumeUSD(t *testing.T) {
 		`{"quota_per_unit":500000,"quota_display_type":"CUSTOM"}`,
 	} {
 		t.Run(settings, func(t *testing.T) {
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 				data := json.RawMessage(settings)
 				if r.URL.Path == "/api/user/self" {
 					data = json.RawMessage(`{"quota":1250000}`)
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
-			}))
-			defer upstream.Close()
+			})
 			got, err := fetchBalance(context.Background(), provider{URL: upstream.URL, AuthMode: "bearer", Token: "secret"})
 			if err != nil || got.Unit != "units" || got.Amount != 2.5 || got.Warning == "" || strings.Contains(got.Warning, "USD") {
 				t.Fatalf("unexpected currency fallback: %+v %v", got, err)

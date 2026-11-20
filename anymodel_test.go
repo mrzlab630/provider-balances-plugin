@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +23,7 @@ func TestAnyModelUsesBothBalancesWithoutRecalculation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
 				if r.Method != http.MethodGet || r.URL.Path != "/api/me" || r.Header.Get("Cookie") != "am_session=session; cf_clearance=challenge" {
 					t.Error("unexpected AnyModel request")
@@ -33,8 +32,7 @@ func TestAnyModelUsesBothBalancesWithoutRecalculation(t *testing.T) {
 					t.Error("unexpected AnyModel headers")
 				}
 				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer upstream.Close()
+			})
 			got, err := fetchBalance(context.Background(), provider{URL: upstream.URL, APIType: apiTypeAnyModel, AuthMode: "cookie", Token: "am_session=session; cf_clearance=challenge"})
 			if err != nil {
 				t.Fatal(err)
@@ -61,9 +59,8 @@ func TestAnyModelRejectsInvalidResponsesWithoutExposingBody(t *testing.T) {
 		`{"balance":9223372036854775808,"balanceUsd":1}`,
 		`{"balance":1,"balanceUsd":1e999}`, strings.Repeat("x", (1<<20)+1),
 	} {
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+		upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) })
 		_, err := fetchBalance(context.Background(), provider{URL: upstream.URL, APIType: apiTypeAnyModel, AuthMode: "cookie", Token: "am_session=session"})
-		upstream.Close()
 		if err == nil || strings.Contains(err.Error(), "private-api-key") {
 			t.Fatalf("invalid AnyModel response not safely rejected: %v", err)
 		}
@@ -72,10 +69,8 @@ func TestAnyModelRejectsInvalidResponsesWithoutExposingBody(t *testing.T) {
 
 func TestAnyModelRedirectNeverForwardsCookie(t *testing.T) {
 	var reached atomic.Bool
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) }))
-	defer target.Close()
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }))
-	defer origin.Close()
+	target := newTestServer(t, func(w http.ResponseWriter, r *http.Request) { reached.Store(true) })
+	origin := newTestServer(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) })
 	_, err := fetchBalance(context.Background(), provider{URL: origin.URL, APIType: apiTypeAnyModel, AuthMode: "cookie", Token: "am_session=session"})
 	if err == nil || reached.Load() {
 		t.Fatal("AnyModel redirect followed")
@@ -85,11 +80,10 @@ func TestAnyModelRedirectNeverForwardsCookie(t *testing.T) {
 func TestAnyModelManagementPersistenceAndFailures(t *testing.T) {
 	var status atomic.Int32
 	status.Store(http.StatusOK)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(int(status.Load()))
 		_, _ = w.Write([]byte(`{"balance":123456789,"balanceUsd":7.1256789,"keys":[{"key":"private-api-key"}]}`))
-	}))
-	defer upstream.Close()
+	})
 	path := filepath.Join(t.TempDir(), "providers.json")
 	store, err := openStore(path)
 	if err != nil {
