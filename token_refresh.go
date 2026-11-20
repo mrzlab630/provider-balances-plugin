@@ -130,7 +130,10 @@ func refreshBearer(ctx context.Context, p provider) (provider, error) {
 	if err != nil {
 		return p, errors.New("Некорректный URL поставщика")
 	}
-	origin, _ := url.Parse(p.URL)
+	origin, err := url.Parse(p.URL)
+	if err != nil || origin.Scheme == "" || origin.Host == "" {
+		return p, errors.New("Некорректный URL поставщика")
+	}
 	req.Header.Set("Origin", origin.Scheme+"://"+origin.Host)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")

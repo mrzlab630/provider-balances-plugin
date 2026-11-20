@@ -60,6 +60,12 @@ type providerView struct {
 	Refreshing       bool       `json:"refreshing"`
 }
 
+// maxDataFileSize bounds the data file for both reading and writing. 100
+// providers with maximum-length plain credentials fit; persist rejects anything
+// larger, so a save can never produce a file that fails to load after a restart.
+// It is a variable only so tests can lower it.
+var maxDataFileSize int64 = 8 << 20
+
 type providerStore struct {
 	mu        sync.Mutex
 	path      string
@@ -75,7 +81,7 @@ func openStore(path string) (*providerStore, error) {
 	if os.IsNotExist(err) {
 		return store, nil
 	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 2<<20 {
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxDataFileSize {
 		return nil, errors.New("cannot read provider balance data file")
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
@@ -101,6 +107,10 @@ func (store *providerStore) persist(providers []provider) error {
 	raw, err := json.MarshalIndent(providers, "", "  ")
 	if err != nil {
 		return errors.New("Не удалось сохранить настройки")
+	}
+	// Never write a file that openStore would refuse after a restart.
+	if int64(len(raw)) > maxDataFileSize {
+		return errors.New("Слишком много данных поставщиков: файл настроек превысил бы 8 МиБ. Удалите лишних поставщиков или сократите токены/cookies")
 	}
 	dir := filepath.Dir(store.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -188,7 +198,7 @@ func (store *providerStore) save(p provider) (providerView, error) {
 	} else {
 		p.CustomCurrency = ""
 	}
-	if p.Name == "" || len(p.Name) > 200 {
+	if p.Name == "" || utf8.RuneCountInString(p.Name) > 200 {
 		return providerView{}, errors.New("Укажите имя поставщика (до 200 символов)")
 	}
 	var err error
