@@ -5,8 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -21,7 +19,7 @@ func testJWT(exp int64) string {
 
 func TestBearerAutoRefreshBeforeExpiryAndPersistsRotation(t *testing.T) {
 	var refreshCalls, selfCalls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/user/auth/refresh":
@@ -42,12 +40,8 @@ func TestBearerAutoRefreshBeforeExpiryAndPersistsRotation(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer upstream.Close()
-	store, err := openStore(filepath.Join(t.TempDir(), "providers.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
+	store := newTestStore(t)
 	p := provider{Name: "Provider", URL: upstream.URL, AuthMode: "bearer", Token: testJWT(1), AutoRefresh: true, RefreshCookie: "new_api_refresh=old-refresh"}
 	view, err := store.save(p)
 	if err != nil {
@@ -98,7 +92,7 @@ func TestRefreshFailuresPreserveBalanceAndDoNotLoop(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var refreshCalls atomic.Int32
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/user/auth/refresh" {
 					refreshCalls.Add(1)
 					w.WriteHeader(tc.refreshStatus)
@@ -106,9 +100,8 @@ func TestRefreshFailuresPreserveBalanceAndDoNotLoop(t *testing.T) {
 					return
 				}
 				w.WriteHeader(401)
-			}))
-			defer upstream.Close()
-			store, _ := openStore(filepath.Join(t.TempDir(), "providers.json"))
+			})
+			store := newTestStore(t)
 			view, err := store.save(provider{Name: "Provider", URL: upstream.URL, AuthMode: "bearer", Token: "old", AutoRefresh: tc.auto, RefreshCookie: "private-refresh"})
 			if err != nil {
 				t.Fatal(err)
@@ -127,7 +120,7 @@ func TestRefreshFailuresPreserveBalanceAndDoNotLoop(t *testing.T) {
 
 func TestRotatedPairSavedBeforeFailedBalanceAndConcurrentEdits(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/user/auth/refresh" {
 			close(started)
 			<-release
@@ -136,9 +129,8 @@ func TestRotatedPairSavedBeforeFailedBalanceAndConcurrentEdits(t *testing.T) {
 			return
 		}
 		w.WriteHeader(503)
-	}))
-	defer upstream.Close()
-	store, _ := openStore(filepath.Join(t.TempDir(), "providers.json"))
+	})
+	store := newTestStore(t)
 	p := provider{Name: "Provider", URL: upstream.URL, AuthMode: "bearer", AutoRefresh: true, RefreshCookie: "initial"}
 	view, err := store.save(p)
 	if err != nil {
@@ -184,10 +176,8 @@ func TestRotatedPairSavedBeforeFailedBalanceAndConcurrentEdits(t *testing.T) {
 
 func TestBearerRefreshRejectsRedirects(t *testing.T) {
 	var reached atomic.Bool
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reached.Store(true) }))
-	defer target.Close()
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 307) }))
-	defer origin.Close()
+	target := newTestServer(t, func(w http.ResponseWriter, r *http.Request) { reached.Store(true) })
+	origin := newTestServer(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 307) })
 	if _, err := refreshBearer(context.Background(), provider{URL: origin.URL, RefreshCookie: "private"}); err == nil || reached.Load() {
 		t.Fatal("refresh followed redirect")
 	}
@@ -204,7 +194,7 @@ func TestBearerExpiryHints(t *testing.T) {
 
 func TestBearerAutoRefreshAfterAuthorizationFailure(t *testing.T) {
 	var selfCalls, refreshCalls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/user/auth/refresh":
@@ -226,12 +216,8 @@ func TestBearerAutoRefreshAfterAuthorizationFailure(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer upstream.Close()
-	store, err := openStore(filepath.Join(t.TempDir(), "providers.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
+	store := newTestStore(t)
 	view, err := store.save(provider{Name: "Provider", URL: upstream.URL, AuthMode: "bearer", Token: "live-token", AutoRefresh: true, RefreshCookie: "refresh-token"})
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +253,7 @@ func TestRefreshCookieValidation(t *testing.T) {
 }
 
 func TestBearerRefreshSendsAuxiliaryCookiesAndRotatesHeader(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/user/auth/refresh" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -277,8 +263,7 @@ func TestBearerRefreshSendsAuxiliaryCookiesAndRotatesHeader(t *testing.T) {
 		}
 		http.SetCookie(w, &http.Cookie{Name: refreshCookieName, Value: "rotated", Path: "/api/user/auth"})
 		_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"token","access_expires_at":4102444800}}`))
-	}))
-	defer upstream.Close()
+	})
 	p, err := refreshBearer(context.Background(), provider{URL: upstream.URL, RefreshCookie: "initial", RefreshCookieHeader: "cf_clearance=clear; new_api_refresh=initial"})
 	if err != nil {
 		t.Fatal(err)

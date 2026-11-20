@@ -19,10 +19,10 @@ const refreshCookieName = "new_api_refresh"
 // cannot discard a one-time refresh cookie while its rotation is in progress.
 func (store *providerStore) renewBearer(ctx context.Context, id string, revision uint64) (provider, error) {
 	store.mu.Lock()
-	index := slices.IndexFunc(store.providers, func(p provider) bool { return p.ID == id })
-	if index < 0 || store.revisions[id] != revision {
+	index := store.unchangedIndex(id, revision)
+	if index < 0 {
 		store.mu.Unlock()
-		return provider{}, errors.New("Настройки изменились во время запроса. Повторите проверку")
+		return provider{}, errSettingsChanged
 	}
 	p := store.providers[index]
 	store.renewing[id] = true
@@ -31,18 +31,16 @@ func (store *providerStore) renewBearer(ctx context.Context, id string, revision
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	defer delete(store.renewing, id)
-	index = slices.IndexFunc(store.providers, func(p provider) bool { return p.ID == id })
-	if index < 0 || store.revisions[id] != revision {
-		return p, errors.New("Настройки изменились во время запроса. Повторите проверку")
+	index = store.unchangedIndex(id, revision)
+	if index < 0 {
+		return p, errSettingsChanged
 	}
 	if err != nil {
 		return p, err
 	}
-	next := slices.Clone(store.providers)
-	next[index] = updated
-	if err := store.persist(next); err != nil {
+	if err := store.replaceAt(index, updated); err != nil {
 		// Keep the rotated pair in memory so the next attempt never replays the old cookie.
-		store.providers = next
+		store.providers[index] = updated
 		return updated, errors.New("Токен обновлён, но не удалось сохранить его на диск. Повторите запрос и проверьте доступ к файлу настроек")
 	}
 	return updated, nil
@@ -63,24 +61,18 @@ func normalizeRefreshCookieInput(raw string) (string, string, error) {
 	if len(raw) > 16384 || strings.ContainsAny(raw, "\r\n") {
 		return "", "", errors.New("Скопируйте cookie new_api_refresh или заголовок Cookie без переносов строк")
 	}
-	if len(raw) >= 7 && strings.EqualFold(raw[:7], "cookie:") {
-		raw = strings.TrimSpace(raw[7:])
-	}
+	raw = trimPrefixFold(raw, "cookie:")
 	header := ""
 	if strings.ContainsAny(raw, "=;") {
-		req := &http.Request{Header: http.Header{"Cookie": {raw}}}
-		cookie, err := req.Cookie(refreshCookieName)
-		if err != nil {
+		cookies := parseCookieHeader(raw)
+		refresh := slices.IndexFunc(cookies, func(c *http.Cookie) bool { return c.Name == refreshCookieName })
+		if refresh < 0 {
 			if strings.Contains(raw, "new_api_has_session=") {
 				return "", "", errors.New("new_api_has_session — только признак сессии. Нужна скрытая HttpOnly cookie new_api_refresh из заголовка Cookie запроса /api/user/auth/refresh")
 			}
 			return "", "", errors.New("В заголовке Cookie не найден new_api_refresh")
 		}
-		raw = cookie.Value
-		cookies := req.Cookies()
-		if len(cookies) == 0 {
-			return "", "", errors.New("Укажите корректный заголовок Cookie")
-		}
+		raw = cookies[refresh].Value
 		parts := make([]string, 0, len(cookies))
 		for _, item := range cookies {
 			if item.Name == "" || item.Value == "" || item.Valid() != nil {
@@ -124,25 +116,24 @@ func needsBearerRefresh(p provider) bool {
 }
 
 func refreshBearer(ctx context.Context, p provider) (provider, error) {
-	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.URL+"/api/user/auth/refresh", strings.NewReader("{}"))
-	if err != nil {
-		return p, errors.New("Некорректный URL поставщика")
-	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	origin, err := url.Parse(p.URL)
 	if err != nil || origin.Scheme == "" || origin.Host == "" {
-		return p, errors.New("Некорректный URL поставщика")
+		return p, errInvalidProviderURL
+	}
+	req, err := newJSONRequest(ctx, http.MethodPost, p.URL+"/api/user/auth/refresh", strings.NewReader("{}"))
+	if err != nil {
+		return p, errInvalidProviderURL
 	}
 	req.Header.Set("Origin", origin.Scheme+"://"+origin.Host)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
 	if p.RefreshCookieHeader != "" {
 		req.Header.Set("Cookie", p.RefreshCookieHeader)
 	} else {
 		req.AddCookie(&http.Cookie{Name: refreshCookieName, Value: p.RefreshCookie})
 	}
-	out, cookies, err := requestNewAPI(client, req)
+	out, cookies, err := requestNewAPI(req)
 	if errors.Is(err, errAuthorization) {
 		return p, errors.New("Сессия автообновления истекла или отозвана. Войдите к поставщику и обновите cookie new_api_refresh в настройках")
 	}
@@ -175,48 +166,9 @@ func refreshBearer(ctx context.Context, p provider) (provider, error) {
 			return p, errors.New("Поставщик вернул некорректную cookie автообновления")
 		}
 		p.RefreshCookie = value
-		p.RefreshCookieHeader = replaceRequestCookie(p.RefreshCookieHeader, refreshCookieName, value)
+		p.RefreshCookieHeader = withCookie(p.RefreshCookieHeader, refreshCookieName, value)
 	}
 	now := time.Now().UTC()
 	p.Token, p.TokenExpiresAt, p.TokenRefreshedAt = data.AccessToken, data.ExpiresAt, &now
 	return p, nil
-}
-
-// replaceRequestCookie updates one cookie in a request Cookie header while
-// retaining auxiliary cookies that may be required by an upstream WAF.
-func replaceRequestCookie(header, name, value string) string {
-	if header == "" {
-		return name + "=" + value
-	}
-	req := &http.Request{Header: http.Header{"Cookie": {header}}}
-	cookies := req.Cookies()
-	parts := make([]string, 0, len(cookies)+1)
-	replaced := false
-	for _, cookie := range cookies {
-		if cookie.Name == name {
-			parts = append(parts, name+"="+value)
-			replaced = true
-			continue
-		}
-		parts = append(parts, cookie.Name+"="+cookie.Value)
-	}
-	if !replaced {
-		parts = append(parts, name+"="+value)
-	}
-	return strings.Join(parts, "; ")
-}
-
-func withoutCookie(header, name string) string {
-	if header == "" {
-		return ""
-	}
-	req := &http.Request{Header: http.Header{"Cookie": {header}}}
-	parts := make([]string, 0, len(req.Cookies()))
-	for _, cookie := range req.Cookies() {
-		if cookie.Name == name {
-			continue
-		}
-		parts = append(parts, cookie.Name+"="+cookie.Value)
-	}
-	return strings.Join(parts, "; ")
 }

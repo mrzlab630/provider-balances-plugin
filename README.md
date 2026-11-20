@@ -1,7 +1,7 @@
 # Provider Balances for CLIProxyAPI
 
 A C ABI plugin with a Russian-language page for New API and AnyModel account balances.
-Version **0.4.2**, tested with CLIProxyAPI **8.0.31** on Linux amd64.
+Version **0.4.3**, tested with CLIProxyAPI **8.0.31** on Linux amd64.
 
 Source: [mrzlab630/provider-balances-plugin](https://github.com/mrzlab630/provider-balances-plugin).
 See [CHANGELOG.md](CHANGELOG.md) for version history.
@@ -157,7 +157,7 @@ go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 The library is built inside the checkout (`build/` is ignored by git), not in
 a shared directory such as `/tmp`. The UI is embedded in the library; no
 frontend dependency installation is needed. The `v0.1.0` library filename is retained for existing installations;
-the plugin metadata reports **0.4.2**. Keep only one copy of the plugin in the
+the plugin metadata reports **0.4.3**. Keep only one copy of the plugin in the
 host's discovery directory.
 
 For a first installation, copy the built library to

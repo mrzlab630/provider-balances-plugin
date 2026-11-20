@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +13,7 @@ import (
 
 func TestProviderLifecycle(t *testing.T) {
 	var fail, statusFails atomic.Bool
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/user/self":
@@ -38,8 +37,7 @@ func TestProviderLifecycle(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer upstream.Close()
+	})
 	path := filepath.Join(t.TempDir(), "private", "providers.json")
 	store, err := openStore(path)
 	if err != nil {
@@ -109,7 +107,7 @@ func TestNewAPICurrencyAndCookie(t *testing.T) {
 		{"negative", "{\"quota_per_unit\":500000,\"quota_display_type\":\"USD\"}", "USD", -500000, -1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 				var data any = json.RawMessage(tc.settings)
 				if r.URL.Path == "/api/user/self" {
 					if r.Header.Get("Cookie") != "session=secret" || r.Header.Get("Authorization") != "" {
@@ -118,8 +116,7 @@ func TestNewAPICurrencyAndCookie(t *testing.T) {
 					data = map[string]float64{"quota": tc.quota}
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": data})
-			}))
-			defer upstream.Close()
+			})
 			got, err := fetchBalance(context.Background(), provider{URL: upstream.URL, AuthMode: "cookie", Token: "session=secret"})
 			if err != nil || got.Unit != tc.unit || got.Amount != tc.amount {
 				t.Fatalf("balance: %+v %v", got, err)
@@ -130,18 +127,15 @@ func TestNewAPICurrencyAndCookie(t *testing.T) {
 
 func TestRejectInvalidResponsesAndRedirects(t *testing.T) {
 	for _, body := range []string{"<html>challenge</html>", "{\"success\":true,\"data\":{}}", "{\"success\":false,\"message\":\"secret\"}"} {
-		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) }))
+		upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(body)) })
 		_, err := fetchBalance(context.Background(), provider{URL: upstream.URL, AuthMode: "bearer", Token: "secret"})
-		upstream.Close()
 		if err == nil || strings.Contains(err.Error(), "secret") {
 			t.Fatalf("invalid response not safely rejected: %v", err)
 		}
 	}
 	var redirected atomic.Bool
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirected.Store(true) }))
-	defer target.Close()
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 302) }))
-	defer origin.Close()
+	target := newTestServer(t, func(w http.ResponseWriter, r *http.Request) { redirected.Store(true) })
+	origin := newTestServer(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, 302) })
 	if _, err := fetchBalance(context.Background(), provider{URL: origin.URL, Token: "secret", AuthMode: "cookie"}); err == nil || redirected.Load() {
 		t.Fatal("redirect forwarded credentials")
 	}
@@ -149,18 +143,14 @@ func TestRejectInvalidResponsesAndRedirects(t *testing.T) {
 
 func TestCredentialReplacementAndConcurrentEdit(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/user/self" {
 			close(started)
 			<-release
 		}
 		_, _ = w.Write([]byte("{\"success\":true,\"data\":{\"quota\":1}}"))
-	}))
-	defer upstream.Close()
-	store, err := openStore(filepath.Join(t.TempDir(), "providers.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	})
+	store := newTestStore(t)
 	p := provider{Name: "Provider", URL: upstream.URL, AuthMode: "bearer", Token: "old"}
 	view, err := store.save(p)
 	if err != nil {

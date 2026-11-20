@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.3 — 2026-11-20
+
+Internal refactoring; behaviour, API, data file format and UI are unchanged.
+
+- One HTTP layer for all provider requests: a shared client without redirects,
+  common status handling, a bounded body read and per-provider error texts
+  (replaces near-identical New API and AnyModel code).
+- Shared helpers for Cookie headers (parse, set/remove one cookie, strip a
+  copied prefix) and for store lookups/updates; `save()` is split into input
+  normalization, inheritance of saved state and final credential checks.
+- Tests use common helpers for stores and stub servers; new tests cover the
+  cookie helpers and keep the server currency list identical to the page.
+- Installation helpers share argument parsing, paths, hashing and backup
+  directory creation.
+
 ## 0.4.2 — 2026-11-20
 
 - Never write a data file larger than the 8 MiB read limit: such a save is now
