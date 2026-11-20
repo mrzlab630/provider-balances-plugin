@@ -37,6 +37,21 @@ var newAPIErrors = responseErrors{
 	redirect:     errors.New("Поставщик перенаправляет запрос. Укажите конечный URL сайта"),
 	status:       errors.New("API поставщика вернул ошибку. Проверьте URL и доступность API"),
 	invalid:      errors.New("Получен некорректный ответ: ожидался JSON New API, возможна защита сайта"),
+	// Codes of current New API versions; older versions send none and keep
+	// the generic message.
+	rejections: map[string]string{
+		"ACCESS_TOKEN_LEGACY_RETIRED": "Поставщик отключил старые токены доступа. Создайте в личном кабинете новый токен доступа с правом profile:read",
+		"ACCESS_TOKEN_EXPIRED":        "Срок действия токена доступа истёк. Создайте новый токен доступа в личном кабинете поставщика",
+		"ACCESS_TOKEN_SCOPE_DENIED":   "У токена доступа нет права profile:read. Создайте токен с этим правом",
+	},
+}
+
+// errCookieNotAccepted explains a rejected Cookie on current New API versions,
+// whose dashboard API accepts only an Authorization header.
+var errCookieNotAccepted = &rejection{
+	code:    "AUTH_UNAUTHORIZED",
+	message: "Поставщик не принял Cookie. Новые версии New API принимают только токен: выберите Bearer и укажите токен доступа с правом profile:read. Для старых версий обновите Cookie",
+	generic: errAuthorization,
 }
 
 type displaySettings struct {
@@ -83,6 +98,10 @@ func fetchBalance(ctx context.Context, provider provider) (*balance, error) {
 		req.Header.Set("New-Api-User", provider.UserID)
 	}
 	self, _, err := requestNewAPI(req)
+	var rejected *rejection
+	if provider.AuthMode == "cookie" && errors.As(err, &rejected) && rejected.code == "AUTH_UNAUTHORIZED" {
+		return nil, errCookieNotAccepted
+	}
 	if err != nil {
 		return nil, err
 	}

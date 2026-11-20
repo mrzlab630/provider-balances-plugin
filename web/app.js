@@ -154,9 +154,9 @@ function authHint() {
   $('token-hint').textContent = anymodel
     ? 'Скопируйте весь Request Headers → Cookie из запроса /api/me. Нужна cookie am_session; дополнительные cookies защиты сайта тоже можно оставить. При завершении сессии замените Cookie здесь.'
     : cookie
-    ? 'Скопируйте значение Cookie из Request Headers запроса /api/user/self.'
+    ? 'Только для старых версий New API: значение Cookie из Request Headers запроса /api/user/self. Новые версии принимают только токен (Bearer).'
     : auto ? 'Необязательно: сервер получит Bearer-токен по HttpOnly cookie из запроса обновления.'
-    : 'Скопируйте значение Authorization из запроса /api/user/self в DevTools → Network.';
+    : 'Новые версии New API: создайте в личном кабинете токен доступа с правом profile:read — он не требует обновления. Старые версии: значение Authorization из запроса /api/user/self в DevTools → Network.';
   const expiry = provider?.token_expires_at;
   $('token-expiry').hidden = cookie || !expiry;
   if (expiry) $('token-expiry').textContent = 'Срок текущего токена: ' + new Date(expiry * 1000).toLocaleString('ru-RU') + (provider?.token_refreshed_at ? '. Автообновлён: ' + new Date(provider.token_refreshed_at).toLocaleString('ru-RU') : '');
@@ -196,7 +196,7 @@ function apiTypeHint() {
   const anymodel = $('api-type').value === 'anymodel';
   $('api-type-hint').textContent = anymodel
     ? 'Баланс в USD и остаток токенов AnyModel. Вход через Cookie личного кабинета.'
-    : 'Баланс аккаунта поставщика на базе New API. Вход через Bearer или Cookie.';
+    : 'Баланс аккаунта поставщика на базе New API. Вход через токен доступа (Bearer); Cookie — только для старых версий.';
   $('provider-url-hint').textContent = anymodel
     ? 'Адрес сайта: https://anymodel.org, без /app/dashboard и /api/me.'
     : 'Адрес сайта личного кабинета. Без /console и /api/user/self.';

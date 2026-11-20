@@ -1,7 +1,7 @@
 # Provider Balances for CLIProxyAPI
 
 A C ABI plugin with a Russian-language page for New API and AnyModel account balances.
-Version **0.4.3**, tested with CLIProxyAPI **8.0.31** on Linux amd64.
+Version **0.4.4**, tested with CLIProxyAPI **8.0.31** on Linux amd64.
 
 Source: [mrzlab630/provider-balances-plugin](https://github.com/mrzlab630/provider-balances-plugin).
 See [CHANGELOG.md](CHANGELOG.md) for version history.
@@ -48,12 +48,31 @@ money label and never the token count.
 
 ## New API authentication
 
+### Current New API versions: personal access token (recommended)
+
+Current versions (verified with v1.0.0-rc.51) accept only an Authorization
+header on the dashboard API. In the provider's dashboard, open the security
+settings and create an access token with the `profile:read` permission. Select
+Bearer authentication, paste the token and leave automatic renewal off. Such a
+token is not rotated by browser sign-ins and does not expire unless an expiry
+was chosen, so it needs no refresh cookie.
+
+These versions explain rejected requests with an error code. The plugin shows
+a specific message for a retired legacy access token, an expired access token,
+a token without `profile:read`, and a Cookie that the provider does not accept;
+other rejections keep the generic message.
+
+### Older New API versions
+
 1. Sign in to the provider's dashboard.
 2. Open browser developer tools, select Network, and reload the page.
 3. Find the request to /api/user/self.
 4. Copy the value of its Authorization header and select Bearer authentication.
    If it uses a browser session instead, select Cookie and copy the Cookie header.
 5. If present, copy the New-Api-User header into the optional user ID field.
+
+Cookie authentication and the New-Api-User header apply only to these older
+versions; current versions ignore New-Api-User and reject a Cookie.
 
 Use the website URL, without /console or /api/user/self. A trailing /v1 is
 removed automatically. Provider URLs require HTTPS, except localhost for testing.
@@ -157,7 +176,7 @@ go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 The library is built inside the checkout (`build/` is ignored by git), not in
 a shared directory such as `/tmp`. The UI is embedded in the library; no
 frontend dependency installation is needed. The `v0.1.0` library filename is retained for existing installations;
-the plugin metadata reports **0.4.3**. Keep only one copy of the plugin in the
+the plugin metadata reports **0.4.4**. Keep only one copy of the plugin in the
 host's discovery directory.
 
 For a first installation, copy the built library to

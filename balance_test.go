@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -179,4 +180,51 @@ func TestCredentialReplacementAndConcurrentEdit(t *testing.T) {
 	if _, err := store.save(p); err == nil {
 		t.Fatal("header injection accepted")
 	}
+}
+
+// Current New API versions explain 401/403 with a "code"; older versions send
+// none. Both must stay authorization errors so Bearer renewal keeps working.
+func TestNewAPIRejectionCodes(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, mode string
+		status           int
+		want             error  // exact error, when the reply is not explained
+		contains         string // explanation, when it is
+	}{
+		{name: "old version 401 without body", status: 401, mode: "bearer", want: errAuthorization},
+		{name: "old version 403 plain text", status: 403, body: "forbidden", mode: "bearer", want: errAuthorization},
+		{name: "legacy access token retired", status: 401, body: `{"success":false,"code":"ACCESS_TOKEN_LEGACY_RETIRED"}`, mode: "bearer", contains: "старые токены доступа"},
+		{name: "access token expired", status: 401, body: `{"success":false,"code":"ACCESS_TOKEN_EXPIRED"}`, mode: "bearer", contains: "Срок действия токена доступа истёк"},
+		{name: "scope denied", status: 403, body: `{"success":false,"code":"ACCESS_TOKEN_SCOPE_DENIED"}`, mode: "bearer", contains: "нет права profile:read"},
+		{name: "unknown code keeps generic text", status: 401, body: `{"success":false,"code":"AUTH_TOKEN_EXPIRED"}`, mode: "bearer", contains: errAuthorization.Error()},
+		{name: "cookie rejected by current version", status: 401, body: `{"success":false,"code":"AUTH_UNAUTHORIZED"}`, mode: "cookie", contains: "Новые версии New API принимают только токен"},
+		{name: "invalid bearer keeps generic text", status: 401, body: `{"success":false,"code":"AUTH_UNAUTHORIZED"}`, mode: "bearer", contains: errAuthorization.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			_, err := fetchBalance(context.Background(), provider{URL: upstream.URL, AuthMode: tc.mode, Token: "a=b"})
+			if !errors.Is(err, errAuthorization) {
+				t.Fatalf("not an authorization error: %v", err)
+			}
+			if tc.want != nil && err != tc.want {
+				t.Fatalf("got %v, want the generic error", err)
+			}
+			if tc.contains != "" && (err == nil || err.Error() != tc.contains && !strings.Contains(err.Error(), tc.contains)) {
+				t.Fatalf("got %q, want it to contain %q", err, tc.contains)
+			}
+		})
+	}
+	t.Run("AnyModel ignores New API codes", func(t *testing.T) {
+		upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(401)
+			_, _ = w.Write([]byte(`{"code":"ACCESS_TOKEN_EXPIRED"}`))
+		})
+		_, err := fetchBalance(context.Background(), provider{URL: upstream.URL, APIType: apiTypeAnyModel, AuthMode: "cookie", Token: "am_session=s"})
+		if err != anyModelErrors.unauthorized {
+			t.Fatalf("got %v, want the AnyModel session error", err)
+		}
+	})
 }
