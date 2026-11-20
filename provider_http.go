@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -25,6 +26,41 @@ var errInvalidProviderURL = errors.New("Некорректный URL поста�
 // Response bodies are never included in errors.
 type responseErrors struct {
 	network, unauthorized, forbidden, rateLimited, redirect, status, invalid error
+	// rejections explains 401/403 replies by the "code" field of their JSON
+	// body (sent by current New API versions). Without a known code, or when
+	// nil, the generic unauthorized/forbidden error is returned.
+	rejections map[string]string
+}
+
+// rejection is a 401/403 reply that carries the provider's error code. It
+// unwraps to the generic error for that status, so errors.Is(err,
+// errAuthorization) still holds and a rejected Bearer token is still renewed.
+type rejection struct {
+	code, message string
+	generic       error
+}
+
+func (r *rejection) Error() string { return r.message }
+func (r *rejection) Unwrap() error { return r.generic }
+
+// explainRejection returns the provider's explanation of a 401/403 reply, or
+// generic when the reply carries no error code.
+func (errs responseErrors) explainRejection(body io.Reader, generic error) error {
+	if errs.rejections == nil {
+		return generic
+	}
+	raw, err := io.ReadAll(io.LimitReader(body, 64<<10))
+	var reply struct {
+		Code string `json:"code"`
+	}
+	if err != nil || json.Unmarshal(raw, &reply) != nil || reply.Code == "" {
+		return generic
+	}
+	message, known := errs.rejections[reply.Code]
+	if !known {
+		message = generic.Error()
+	}
+	return &rejection{code: reply.Code, message: message, generic: generic}
 }
 
 // newJSONRequest builds a provider request that expects a JSON response.
@@ -47,9 +83,9 @@ func doProviderRequest(req *http.Request, errs responseErrors) ([]byte, []*http.
 	defer response.Body.Close()
 	switch status := response.StatusCode; {
 	case status == http.StatusUnauthorized:
-		return nil, nil, errs.unauthorized
+		return nil, nil, errs.explainRejection(response.Body, errs.unauthorized)
 	case status == http.StatusForbidden:
-		return nil, nil, errs.forbidden
+		return nil, nil, errs.explainRejection(response.Body, errs.forbidden)
 	case status == http.StatusTooManyRequests:
 		return nil, nil, errs.rateLimited
 	case status >= 300 && status < 400:

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.4 — 2026-11-20
+
+Support for current New API versions (verified live with v1.0.0-rc.51);
+behaviour with older versions and AnyModel is unchanged.
+
+- Explain the error codes current New API versions return with 401/403: a
+  retired legacy access token, an expired access token, a token without
+  `profile:read`, and a Cookie rejected because these versions accept only an
+  Authorization header. Replies without a known code keep the generic message,
+  and every such error is still an authorization error, so Bearer renewal
+  works as before.
+- Recommend a personal access token with `profile:read` for current New API
+  versions in the page hints and README; Cookie and New-Api-User are marked as
+  options for older versions.
+
 ## 0.4.3 — 2026-11-20
 
 Internal refactoring; behaviour, API, data file format and UI are unchanged.
