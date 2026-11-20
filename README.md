@@ -1,7 +1,7 @@
 # Provider Balances for CLIProxyAPI
 
 A C ABI plugin with a Russian-language page for New API and AnyModel account balances.
-Version **0.4.1**, tested with CLIProxyAPI **8.0.31** on Linux amd64.
+Version **0.4.2**, tested with CLIProxyAPI **8.0.31** on Linux amd64.
 
 Source: [mrzlab630/provider-balances-plugin](https://github.com/mrzlab630/provider-balances-plugin).
 See [CHANGELOG.md](CHANGELOG.md) for version history.
@@ -151,12 +151,13 @@ git clone https://github.com/mrzlab630/provider-balances-plugin.git
 cd provider-balances-plugin
 go test -race ./...
 node --check web/app.js
-go build -buildmode=c-shared -o /tmp/provider-balances-v0.1.0.so .
+go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 ```
 
-The UI is embedded in the library; no frontend dependency installation is
-needed. The `v0.1.0` library filename is retained for existing installations;
-the plugin metadata reports **0.4.1**. Keep only one copy of the plugin in the
+The library is built inside the checkout (`build/` is ignored by git), not in
+a shared directory such as `/tmp`. The UI is embedded in the library; no
+frontend dependency installation is needed. The `v0.1.0` library filename is retained for existing installations;
+the plugin metadata reports **0.4.2**. Keep only one copy of the plugin in the
 host's discovery directory.
 
 For a first installation, copy the built library to
@@ -190,6 +191,13 @@ The helper scripts accept explicit paths, so the repository and the CLIProxyAPI
 installation do not have to share a parent directory. `--root` defaults to the
 parent of the repository and `--source` defaults to the build path shown above.
 
+Before installing, both helpers check the built library: it must be a regular
+file (not a symlink) owned by the current user, not writable by others or by a
+shared group, a CLIProxyAPI plugin, and built from this checkout (its version
+must match `pluginVersion` in `main.go`). The verified bytes are installed by
+staging a file next to the target and renaming it atomically. Each run writes
+its backup to a new directory under `ROOT/operations/`.
+
 For a first installation, `install-local.py` requires Python 3 and PyYAML. It
 expects an existing enabled `plugins` block, `dir: plugins`, and a `configs`
 mapping using the four-space indentation shown above. It backs up the active
@@ -211,7 +219,10 @@ systemctl --user restart cliproxyapi.service
 
 The updater needs only Python's standard library. It creates a dated backup
 under `ROOT/operations/`, including the existing library and provider data, then
-atomically replaces the library. It does not change the host configuration or
+atomically replaces the library. The data file defaults to
+`ROOT/data/provider-balances.json`; if the active configuration uses another
+`data_file`, pass it with `--data-file`. A missing data file is reported as a
+warning and is not backed up. It does not change the host configuration or
 provider data. The service restart is a separate step.
 
 Never overwrite a loaded shared library in place. Stage a new file and
@@ -222,6 +233,8 @@ atomically rename it, or stop the host before replacing the library.
 The server stores provider credentials and cached balances in the configured
 `data_file`. Credentials are plaintext, with file mode 0600; newly created
 parent directories have mode 0700. Back up this file as a secret.
+The file is limited to 8 MiB for both reading and writing; a save that would
+exceed it is rejected, so the plugin always loads after a restart.
 List/save API responses expose only has_token, never the stored credential.
 Blank credentials in the editor preserve the saved value when the provider type,
 URL and authentication mode remain the same. A new URL or API type requires
@@ -251,7 +264,7 @@ From the repository directory:
 ```sh
 go test -race ./...
 node --check web/app.js
-go build -buildmode=c-shared -o /tmp/provider-balances-v0.1.0.so .
+go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 ```
 
 Validation completed: race-enabled tests, shared-library build, integration with

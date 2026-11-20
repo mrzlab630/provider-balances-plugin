@@ -31,7 +31,7 @@ import (
 )
 
 const pluginID = "provider-balances"
-const pluginVersion = "0.4.1"
+const pluginVersion = "0.4.2"
 const pluginRepository = "https://github.com/mrzlab630/provider-balances-plugin"
 const apiPath = "/v0/management/provider-balances"
 const resourcePath = "/v0/resource/plugins/provider-balances"
@@ -74,7 +74,8 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 	if request != nil && requestLen > 0 {
 		raw = C.GoBytes(unsafe.Pointer(request), C.int(requestLen))
 	}
-	result, err := dispatch(C.GoString(method), raw)
+	name := C.GoString(method)
+	result, err := callSafely(func() (any, error) { return dispatch(name, raw) })
 	out := envelope{OK: err == nil, Result: result}
 	if err != nil {
 		out.Result = nil
@@ -86,6 +87,18 @@ func cliproxyPluginCall(method *C.char, request *C.uint8_t, requestLen C.size_t,
 	}
 	response.ptr, response.len = C.CBytes(body), C.size_t(len(body))
 	return 0
+}
+
+// callSafely turns a panic into an ordinary plugin error. The library runs
+// inside the host process with its own Go runtime: an unrecovered panic here
+// would terminate CLIProxyAPI instead of failing a single call.
+func callSafely(fn func() (any, error)) (result any, err error) {
+	defer func() {
+		if recover() != nil {
+			result, err = nil, errors.New("internal plugin error")
+		}
+	}()
+	return fn()
 }
 
 //export cliproxyPluginFree

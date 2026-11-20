@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.2 — 2026-11-20
+
+- Never write a data file larger than the 8 MiB read limit: such a save is now
+  rejected instead of preventing the plugin from loading after a restart.
+- Count the 200-character provider name limit in characters, not bytes, so
+  Cyrillic names accepted by the form are no longer rejected.
+- Recover from panics in plugin calls: a plugin bug fails one call instead of
+  terminating the CLIProxyAPI process. Validate the provider URL before building
+  the Origin header for Bearer renewal.
+- Installation helpers: build into `build/` in the checkout instead of shared
+  `/tmp`; verify the library (regular file, owner, permissions, plugin and
+  version from `main.go`) and install exactly the verified bytes atomically;
+  replace `assert` checks with explicit errors; create a unique backup
+  directory per run; add `update-local.py --data-file` and warn when the data
+  file is not found.
+
 ## 0.4.1 — 2026-11-11
 
 - Use the plugin's own GitHub repository in metadata and its public Go module path.
