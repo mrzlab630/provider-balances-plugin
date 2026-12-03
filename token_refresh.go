@@ -18,6 +18,14 @@ const refreshCookieName = "new_api_refresh"
 // Preserve rotated credentials before requesting the balance. An unrelated edit
 // cannot discard a one-time refresh cookie while its rotation is in progress.
 func (store *providerStore) renewBearer(ctx context.Context, id string, revision uint64) (provider, error) {
+	return store.renewBearerWithMode(ctx, id, revision, true)
+}
+
+func (store *providerStore) renewBearerBackground(ctx context.Context, id string, revision uint64) (provider, error) {
+	return store.renewBearerWithMode(ctx, id, revision, false)
+}
+
+func (store *providerStore) renewBearerWithMode(ctx context.Context, id string, revision uint64, allowBusy bool) (provider, error) {
 	store.mu.Lock()
 	index := store.unchangedIndex(id, revision)
 	if index < 0 {
@@ -25,12 +33,23 @@ func (store *providerStore) renewBearer(ctx context.Context, id string, revision
 		return provider{}, errSettingsChanged
 	}
 	p := store.providers[index]
+	if !allowBusy && (store.busy[id] || store.renewing[id]) {
+		store.mu.Unlock()
+		return p, errRenewSkipped
+	}
+	if store.renewDone == nil {
+		store.renewDone = make(map[string]chan struct{})
+	}
+	done := make(chan struct{})
 	store.renewing[id] = true
+	store.renewDone[id] = done
 	store.mu.Unlock()
 	updated, err := refreshBearer(ctx, p)
 	store.mu.Lock()
 	defer store.mu.Unlock()
+	defer close(done)
 	defer delete(store.renewing, id)
+	defer delete(store.renewDone, id)
 	index = store.unchangedIndex(id, revision)
 	if index < 0 {
 		return p, errSettingsChanged
@@ -128,6 +147,13 @@ func refreshBearer(ctx context.Context, p provider) (provider, error) {
 	}
 	req.Header.Set("Origin", origin.Scheme+"://"+origin.Host)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Cache-Control", "no-cache, no-store")
+	if sid := refreshCookieSessionID(p.RefreshCookie); sid != "" {
+		// New API accepts this optional binding header. It also prevents a
+		// browser session from rotating a different login session when a
+		// complete Cookie header contains more than one session credential.
+		req.Header.Set("X-Auth-Session", sid)
+	}
 	if p.RefreshCookieHeader != "" {
 		req.Header.Set("Cookie", p.RefreshCookieHeader)
 	} else {
@@ -141,9 +167,10 @@ func refreshBearer(ctx context.Context, p provider) (provider, error) {
 		return p, fmt.Errorf("Не удалось обновить Bearer-токен через /api/user/auth/refresh: %w", err)
 	}
 	var data struct {
-		AccessToken string `json:"access_token"`
-		TokenType   string `json:"token_type"`
-		ExpiresAt   int64  `json:"access_expires_at"`
+		AccessToken  string `json:"access_token"`
+		TokenType    string `json:"token_type"`
+		ExpiresAt    int64  `json:"access_expires_at"`
+		RefreshToken string `json:"refresh_token"`
 	}
 	if json.Unmarshal(out.Data, &data) != nil || data.AccessToken == "" || len(data.AccessToken) > 16384 || strings.ContainsAny(data.AccessToken, " \t\r\n") || (data.TokenType != "" && !strings.EqualFold(data.TokenType, "Bearer")) {
 		return p, errors.New("Поставщик не вернул корректный data.access_token при автообновлении")
@@ -154,6 +181,7 @@ func refreshBearer(ctx context.Context, p provider) (provider, error) {
 	if data.ExpiresAt < 0 || (data.ExpiresAt > 0 && data.ExpiresAt <= time.Now().Unix()) {
 		return p, errors.New("Поставщик выдал уже истёкший Bearer-токен")
 	}
+	rotatedRefresh := ""
 	for _, cookie := range cookies {
 		if cookie.Name != refreshCookieName {
 			continue
@@ -165,10 +193,42 @@ func refreshBearer(ctx context.Context, p provider) (provider, error) {
 		if err != nil {
 			return p, errors.New("Поставщик вернул некорректную cookie автообновления")
 		}
-		p.RefreshCookie = value
-		p.RefreshCookieHeader = withCookie(p.RefreshCookieHeader, refreshCookieName, value)
+		rotatedRefresh = value
+	}
+	if data.RefreshToken != "" {
+		value, err := normalizeRefreshCookie(data.RefreshToken)
+		if err != nil {
+			return p, errors.New("Поставщик вернул некорректный токен автообновления")
+		}
+		if rotatedRefresh != "" && rotatedRefresh != value {
+			return p, errors.New("Поставщик вернул разные токены автообновления")
+		}
+		rotatedRefresh = value
+	}
+	if rotatedRefresh != "" {
+		p.RefreshCookie = rotatedRefresh
+		p.RefreshCookieHeader = withCookie(p.RefreshCookieHeader, refreshCookieName, rotatedRefresh)
 	}
 	now := time.Now().UTC()
 	p.Token, p.TokenExpiresAt, p.TokenRefreshedAt = data.AccessToken, data.ExpiresAt, &now
 	return p, nil
+}
+
+func refreshCookieSessionID(value string) string {
+	sid, _, ok := strings.Cut(strings.TrimSpace(value), ".")
+	if !ok || len(sid) != 36 {
+		return ""
+	}
+	for index, char := range sid {
+		if index == 8 || index == 13 || index == 18 || index == 23 {
+			if char != '-' {
+				return ""
+			}
+			continue
+		}
+		if !((char >= '0' && char <= '9') || (char >= 'a' && char <= 'f') || (char >= 'A' && char <= 'F')) {
+			return ""
+		}
+	}
+	return sid
 }

@@ -21,6 +21,7 @@ extern void cliproxyPluginShutdown(void);
 import "C"
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -31,14 +32,16 @@ import (
 )
 
 const pluginID = "provider-balances"
-const pluginVersion = "0.4.4"
+const pluginVersion = "0.5.1"
 const pluginRepository = "https://github.com/mrzlab630/provider-balances-plugin"
 const apiPath = "/v0/management/provider-balances"
 const resourcePath = "/v0/resource/plugins/provider-balances"
 
 var runtimeState struct {
 	sync.RWMutex
-	store *providerStore
+	store       *providerStore
+	stopRefresh context.CancelFunc
+	refreshDone chan struct{}
 }
 
 type envelope struct {
@@ -107,7 +110,25 @@ func cliproxyPluginFree(ptr unsafe.Pointer, _ C.size_t) {
 }
 
 //export cliproxyPluginShutdown
-func cliproxyPluginShutdown() {}
+func cliproxyPluginShutdown() {
+	runtimeState.Lock()
+	stopAutoRefreshLocked()
+	runtimeState.store = nil
+	runtimeState.Unlock()
+}
+
+func stopAutoRefreshLocked() {
+	if runtimeState.stopRefresh == nil {
+		return
+	}
+	runtimeState.stopRefresh()
+	done := runtimeState.refreshDone
+	runtimeState.stopRefresh = nil
+	runtimeState.refreshDone = nil
+	if done != nil {
+		<-done
+	}
+}
 
 func dispatch(method string, raw []byte) (any, error) {
 	switch method {
@@ -138,7 +159,16 @@ func dispatch(method string, raw []byte) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+			stopAutoRefreshLocked()
 			runtimeState.store = store
+			refreshCtx, stopRefresh := context.WithCancel(context.Background())
+			runtimeState.stopRefresh = stopRefresh
+			done := make(chan struct{})
+			runtimeState.refreshDone = done
+			go func() {
+				defer close(done)
+				store.autoRefreshLoop(refreshCtx)
+			}()
 		}
 		return map[string]any{
 			// Schema 6 returns JSON strings unchanged; the UI renders them as text.

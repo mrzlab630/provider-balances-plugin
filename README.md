@@ -1,7 +1,7 @@
 # Provider Balances for CLIProxyAPI
 
 A C ABI plugin with a Russian-language page for New API and AnyModel account balances.
-Version **0.4.4**, tested with CLIProxyAPI **8.0.31** on Linux amd64.
+Version **0.5.1**, tested with CLIProxyAPI **8.0.31** on Linux amd64.
 
 Source: [mrzlab630/provider-balances-plugin](https://github.com/mrzlab630/provider-balances-plugin).
 See [CHANGELOG.md](CHANGELOG.md) for version history.
@@ -97,17 +97,21 @@ on use; sharing the same session with a browser that also renews it can cause
 refresh-token replay detection and revoke the session. Signing out of that
 session or revoking it at the provider also stops renewal.
 
-The initial Bearer token is optional when renewal is enabled. On a wallet click,
-the server obtains a token if none is saved or the known expiry is within one
-minute. Otherwise it requests the balance normally and renews/retries once if
-authentication is rejected. Expiry is read from the JWT exp scheduling hint or
-the provider's access_expires_at; the provider still verifies authentication.
-The mechanism runs on demand, without background keepalive requests.
+The initial Bearer token is optional when renewal is enabled. The plugin checks
+enabled providers every 30 seconds and rotates a token when its known expiry is
+within one minute. A wallet click also renews before expiry or renews and
+retries once if authentication is rejected. Expiry is read from the JWT exp
+scheduling hint or the provider's access_expires_at; the provider still verifies
+authentication. Providers that do not return an expiry hint are rotated every
+10 minutes after the first successful renewal. The rotated access token and
+refresh cookie are written before the balance request, so a failed balance
+request cannot lose the new pair.
 
-The new access token and any replacement Set-Cookie new_api_refresh value are
-saved atomically before requesting the balance. They survive reloads and failed
-balance requests. One provider cannot start overlapping renewals. Saving edits
-during cookie rotation is rejected to avoid losing a newly issued credential.
+The new access token and any replacement `Set-Cookie: new_api_refresh` value or
+JSON refresh token are saved atomically before requesting the balance. They
+survive reloads and failed balance requests. One provider cannot start
+overlapping renewals. Saving edits during cookie rotation is rejected to avoid
+losing a newly issued credential.
 All operations for a wallet click share a 45-second deadline.
 
 Both credentials stay on the server in the existing 0600 data file. Management
@@ -176,7 +180,7 @@ go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 The library is built inside the checkout (`build/` is ignored by git), not in
 a shared directory such as `/tmp`. The UI is embedded in the library; no
 frontend dependency installation is needed. The `v0.1.0` library filename is retained for existing installations;
-the plugin metadata reports **0.4.4**. Keep only one copy of the plugin in the
+the plugin metadata reports **0.5.1**. Keep only one copy of the plugin in the
 host's discovery directory.
 
 For a first installation, copy the built library to

@@ -79,6 +79,73 @@ func TestBearerAutoRefreshBeforeExpiryAndPersistsRotation(t *testing.T) {
 	}
 }
 
+func TestBackgroundBearerAutoRefreshRotatesWithoutBalanceRequest(t *testing.T) {
+	var refreshCalls, selfCalls atomic.Int32
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/user/auth/refresh" {
+			selfCalls.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		refreshCalls.Add(1)
+		if got := r.Header.Get("Cookie"); got != "new_api_refresh=before" {
+			t.Errorf("unexpected refresh cookie: %q", got)
+		}
+		http.SetCookie(w, &http.Cookie{Name: refreshCookieName, Value: "after"})
+		_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"rotated-token","access_expires_at":4102444800}}`))
+	})
+	store := newTestStore(t)
+	view, err := store.save(provider{
+		Name: "Provider", URL: upstream.URL, AuthMode: "bearer", Token: testJWT(time.Now().Add(10 * time.Second).Unix()),
+		AutoRefresh: true, RefreshCookie: "new_api_refresh=before",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.autoRefreshOnce(context.Background())
+	if refreshCalls.Load() != 1 || selfCalls.Load() != 0 {
+		t.Fatalf("background rotation made unexpected requests: refresh=%d self=%d", refreshCalls.Load(), selfCalls.Load())
+	}
+	if got := store.providers[0]; got.Token != "rotated-token" || got.RefreshCookie != "after" || got.TokenRefreshedAt == nil {
+		t.Fatalf("background rotation was not persisted: %+v", got)
+	}
+	store.autoRefreshOnce(context.Background())
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("opaque token was rotated again immediately: %d calls", refreshCalls.Load())
+	}
+	if store.list()[0].ID != view.ID {
+		t.Fatal("background rotation changed provider identity")
+	}
+}
+
+func TestBackgroundBearerAutoRefreshBacksOffAfterRateLimit(t *testing.T) {
+	var refreshCalls atomic.Int32
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		refreshCalls.Add(1)
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	store := newTestStore(t)
+	view, err := store.save(provider{
+		Name: "Provider", URL: upstream.URL, AuthMode: "bearer", Token: testJWT(1),
+		AutoRefresh: true, RefreshCookie: "refresh-token",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.autoRefreshOnce(context.Background())
+	store.autoRefreshOnce(context.Background())
+	if refreshCalls.Load() != 1 {
+		t.Fatalf("rate-limited background refresh was retried immediately: %d calls", refreshCalls.Load())
+	}
+	if _, err := store.save(provider{ID: view.ID, Name: "Provider", URL: upstream.URL, AuthMode: "bearer", AutoRefresh: true, RefreshCookie: "refresh-token"}); err != nil {
+		t.Fatal(err)
+	}
+	store.autoRefreshOnce(context.Background())
+	if refreshCalls.Load() != 2 {
+		t.Fatalf("saving updated credentials did not clear refresh backoff: %d calls", refreshCalls.Load())
+	}
+}
+
 func TestRefreshFailuresPreserveBalanceAndDoNotLoop(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -270,5 +337,25 @@ func TestBearerRefreshSendsAuxiliaryCookiesAndRotatesHeader(t *testing.T) {
 	}
 	if p.RefreshCookie != "rotated" || p.RefreshCookieHeader != "cf_clearance=clear; new_api_refresh=rotated" {
 		t.Fatalf("rotated header not retained: %+v", p)
+	}
+}
+
+func TestBearerRefreshAcceptsRotatedTokenFromResponseData(t *testing.T) {
+	const sid = "123e4567-e89b-12d3-a456-426614174000"
+	upstream := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("X-Auth-Session"); got != sid {
+			t.Errorf("session binding header = %q, want %q", got, sid)
+		}
+		if got := r.Header.Get("Cache-Control"); got != "no-cache, no-store" {
+			t.Errorf("cache header = %q", got)
+		}
+		_, _ = w.Write([]byte(`{"success":true,"data":{"access_token":"token","refresh_token":"` + sid + `.next","access_expires_at":4102444800}}`))
+	})
+	p, err := refreshBearer(context.Background(), provider{URL: upstream.URL, RefreshCookie: sid + ".old"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.RefreshCookie != sid+".next" || p.RefreshCookieHeader != refreshCookieName+"="+sid+".next" {
+		t.Fatalf("response refresh token was not retained: %+v", p)
 	}
 }

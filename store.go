@@ -72,11 +72,13 @@ type providerStore struct {
 	providers []provider
 	busy      map[string]bool
 	renewing  map[string]bool
+	renewDone map[string]chan struct{}
+	retryAt   map[string]time.Time
 	revisions map[string]uint64
 }
 
 func openStore(path string) (*providerStore, error) {
-	store := &providerStore{path: path, providers: []provider{}, busy: map[string]bool{}, renewing: map[string]bool{}, revisions: map[string]uint64{}}
+	store := &providerStore{path: path, providers: []provider{}, busy: map[string]bool{}, renewing: map[string]bool{}, renewDone: map[string]chan struct{}{}, retryAt: map[string]time.Time{}, revisions: map[string]uint64{}}
 	info, err := os.Stat(path)
 	if os.IsNotExist(err) {
 		return store, nil
@@ -157,6 +159,7 @@ func (store *providerStore) list() []providerView {
 var (
 	errProviderNotFound = errors.New("Поставщик не найден")
 	errSettingsChanged  = errors.New("Настройки изменились во время запроса. Повторите проверку")
+	errRenewSkipped     = errors.New("Автообновление отложено")
 )
 
 // supportedCurrencies are the codes offered by the currency selector in
@@ -222,6 +225,7 @@ func (store *providerStore) save(p provider) (providerView, error) {
 		return providerView{}, err
 	}
 	store.revisions[p.ID]++
+	delete(store.retryAt, p.ID)
 	return store.view(p), nil
 }
 
@@ -348,58 +352,154 @@ func (store *providerStore) remove(id string) error {
 		return err
 	}
 	store.revisions[id]++
+	delete(store.retryAt, id)
 	return nil
 }
 
 func (store *providerStore) refresh(ctx context.Context, id string) (providerView, int, error) {
-	store.mu.Lock()
-	index := store.indexOf(id)
-	if index < 0 {
-		store.mu.Unlock()
-		return providerView{}, 404, errProviderNotFound
-	}
-	if store.busy[id] {
-		store.mu.Unlock()
-		return providerView{}, 409, errors.New("Проверка баланса уже выполняется")
-	}
-	store.busy[id] = true
-	p, revision := store.providers[index], store.revisions[id]
-	store.mu.Unlock()
-	// A single deadline covers renewal, one authorization retry and balance/status.
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	renewed := false
-	var result *balance
-	var errFetch error
-	if p.AutoRefresh && p.AuthMode == "bearer" && needsBearerRefresh(p) {
-		p, errFetch = store.renewBearer(ctx, id, revision)
-		renewed = true
-	}
-	if errFetch == nil {
-		result, errFetch = fetchBalance(ctx, p)
-	}
-	if errors.Is(errFetch, errAuthorization) && p.AutoRefresh && p.AuthMode == "bearer" && !renewed {
-		p, errFetch = store.renewBearer(ctx, id, revision)
+	for {
+		store.mu.Lock()
+		index := store.indexOf(id)
+		if index < 0 {
+			store.mu.Unlock()
+			return providerView{}, 404, errProviderNotFound
+		}
+		if store.busy[id] {
+			store.mu.Unlock()
+			return providerView{}, 409, errors.New("Проверка баланса уже выполняется")
+		}
+		if store.renewing[id] {
+			done := store.renewDone[id]
+			store.mu.Unlock()
+			if done == nil {
+				return providerView{}, 409, errors.New("Токен сейчас обновляется. Повторите проверку")
+			}
+			select {
+			case <-done:
+				continue
+			case <-ctx.Done():
+				return providerView{}, 409, errors.New("Токен сейчас обновляется. Повторите проверку")
+			}
+		}
+		store.busy[id] = true
+		p, revision := store.providers[index], store.revisions[id]
+		store.mu.Unlock()
+		// A single deadline covers renewal, one authorization retry and balance/status.
+		renewed := false
+		var result *balance
+		var errFetch error
+		if p.AutoRefresh && p.AuthMode == "bearer" && needsBearerRefresh(p) {
+			p, errFetch = store.renewBearer(ctx, id, revision)
+			renewed = true
+		}
 		if errFetch == nil {
 			result, errFetch = fetchBalance(ctx, p)
 		}
+		if errors.Is(errFetch, errAuthorization) && p.AutoRefresh && p.AuthMode == "bearer" && !renewed {
+			p, errFetch = store.renewBearer(ctx, id, revision)
+			if errFetch == nil {
+				result, errFetch = fetchBalance(ctx, p)
+			}
+		}
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		delete(store.busy, id)
+		index = store.unchangedIndex(id, revision)
+		if index < 0 {
+			return providerView{}, 409, errSettingsChanged
+		}
+		now := time.Now().UTC()
+		p.AttemptedAt, p.LastError = &now, ""
+		if errFetch != nil {
+			p.LastError = errFetch.Error()
+		} else {
+			p.Balance = result
+		}
+		if err := store.replaceAt(index, p); err != nil {
+			return providerView{}, 500, err
+		}
+		return store.view(p), 200, nil
+	}
+}
+
+// autoRefreshInterval is deliberately shorter than the one-minute expiry
+// safety window. The worker only wakes up here. It sends a request when a
+// provider actually needs a new access token.
+const autoRefreshInterval = 30 * time.Second
+
+const unknownExpiryRefreshInterval = 10 * time.Minute
+
+const backgroundRefreshRetryDelay = 5 * time.Minute
+
+// autoRefreshLoop keeps short-lived Bearer tokens and one-time refresh cookies
+// rotating even when nobody opens the balances page. A refresh session still
+// has the lifetime chosen by the provider, so this cannot extend a revoked or
+// expired login session.
+func (store *providerStore) autoRefreshLoop(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	store.autoRefreshOnce(ctx)
+	ticker := time.NewTicker(autoRefreshInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			store.autoRefreshOnce(ctx)
+		}
+	}
+}
+
+func (store *providerStore) autoRefreshOnce(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
+	type candidate struct {
+		id       string
+		revision uint64
 	}
 	store.mu.Lock()
-	defer store.mu.Unlock()
-	delete(store.busy, id)
-	index = store.unchangedIndex(id, revision)
-	if index < 0 {
-		return providerView{}, 409, errSettingsChanged
+	candidates := make([]candidate, 0, len(store.providers))
+	now := time.Now()
+	for _, p := range store.providers {
+		if p.AutoRefresh && p.AuthMode == "bearer" && needsBackgroundBearerRefresh(p) && !store.busy[p.ID] && !store.renewing[p.ID] && !now.Before(store.retryAt[p.ID]) {
+			candidates = append(candidates, candidate{id: p.ID, revision: store.revisions[p.ID]})
+		}
 	}
-	now := time.Now().UTC()
-	p.AttemptedAt, p.LastError = &now, ""
-	if errFetch != nil {
-		p.LastError = errFetch.Error()
-	} else {
-		p.Balance = result
+	store.mu.Unlock()
+
+	for _, item := range candidates {
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := store.renewBearerBackground(ctx, item.id, item.revision); err != nil {
+			if errors.Is(err, errRenewSkipped) || errors.Is(err, errSettingsChanged) {
+				continue
+			}
+			store.mu.Lock()
+			if store.retryAt == nil {
+				store.retryAt = make(map[string]time.Time)
+			}
+			store.retryAt[item.id] = time.Now().Add(backgroundRefreshRetryDelay)
+			store.mu.Unlock()
+			continue
+		}
+		store.mu.Lock()
+		delete(store.retryAt, item.id)
+		store.mu.Unlock()
 	}
-	if err := store.replaceAt(index, p); err != nil {
-		return providerView{}, 500, err
+}
+
+func needsBackgroundBearerRefresh(p provider) bool {
+	if needsBearerRefresh(p) {
+		return true
 	}
-	return store.view(p), 200, nil
+	if p.TokenExpiresAt > 0 {
+		return false
+	}
+	return p.TokenRefreshedAt != nil && p.TokenRefreshedAt.Add(unknownExpiryRefreshInterval).Before(time.Now())
 }

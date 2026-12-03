@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.1 — 2026-12-03
+
+- Do not immediately rotate a newly entered opaque Bearer/PAT token when it has
+  no expiry hint. Retry a failed background renewal after five minutes instead
+  of sending rate-limited requests every 30 seconds. Saving corrected
+  credentials clears the retry delay.
+
+## 0.5.0 — 2026-12-02
+
+- Rotate enabled Bearer sessions in a background worker every 30 seconds when
+  the access token is within one minute of expiry, including when the balances
+  page is not open.
+- Stop the worker cleanly on plugin shutdown or data-file reconfiguration and
+  avoid overlapping background and manual rotations.
+- Send `Cache-Control: no-cache, no-store` and the refresh session binding when
+  supported. Accept a rotated refresh token returned in the JSON response as
+  well as `Set-Cookie`.
+
 ## 0.4.4 — 2026-11-20
 
 Support for current New API versions (verified live with v1.0.0-rc.51);
