@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 — 2026-12-28
+
+- Add tooken.club as a provider type. Read `data.balance` from
+  `GET /api/club/keys` using the dashboard Bearer token and show the amount in
+  the provider's balance units.
+- Preserve the last successful tooken.club balance if the token expires or
+  the request fails.
+
 ## 0.5.1 — 2026-12-03
 
 - Do not immediately rotate a newly entered opaque Bearer/PAT token when it has

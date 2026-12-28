@@ -22,14 +22,14 @@
       <div id="cards" class="cards"></div>
     </section>
     <section id="settings" hidden>
-      <div class="section-heading"><div><h2>Настройки поставщиков</h2><p class="muted">URL сайта и данные входа в личный кабинет New API или AnyModel.</p></div></div>
+      <div class="section-heading"><div><h2>Настройки поставщиков</h2></div></div>
       <div class="settings-grid"><section class="panel"><h3>Поставщики</h3><div id="provider-list"></div><button id="new-provider">+ Новый поставщик</button></section>
       <section class="panel"><h3 id="editor-title">Новый поставщик</h3>
         <form id="provider-form">
           <label for="provider-name">Имя поставщика</label><input id="provider-name" required maxlength="200" placeholder="Например, My Provider">
-          <label for="api-type">Тип поставщика</label><select id="api-type"><option value="new-api">New API</option><option value="anymodel">AnyModel</option></select>
+          <label for="api-type">Тип поставщика</label><select id="api-type"><option value="new-api">New API</option><option value="anymodel">AnyModel</option><option value="tooken">tooken.club</option></select>
           <p class="hint" id="api-type-hint">Баланс аккаунта поставщика на базе New API. Вход через токен доступа (Bearer); Cookie — только для старых версий.</p>
-          <label for="provider-url">URL сайта</label><input id="provider-url" type="url" required placeholder="https://provider.example"><p class="hint" id="provider-url-hint">Адрес сайта личного кабинета. Без /console и /api/user/self.</p>
+          <div id="provider-url-settings"><label for="provider-url">URL сайта</label><input id="provider-url" type="url" required placeholder="https://provider.example"><p class="hint" id="provider-url-hint">Адрес сайта личного кабинета. Без /console и /api/user/self.</p></div>
           <label for="provider-currency">Валюта баланса</label>
           <select id="provider-currency" aria-describedby="currency-hint">
             <option value="">Авто · из настроек поставщика</option>
@@ -101,8 +101,8 @@
               <p class="hint" id="refresh-cookie-hint">Cookie new_api_refresh имеет флаг HttpOnly и путь /api/user/auth, поэтому её может не быть в обычном списке Cookies и document.cookie. В DevTools → Network найдите POST /api/user/auth/refresh и скопируйте весь Request Headers → Cookie. Токен доступа можно оставить пустым — сервер получит его сам. Сохранённая cookie не передаётся обратно в интерфейс.</p>
               <p class="hint">Используйте отдельную сессию входа для плагина: refresh-cookie меняется при обновлении, и параллельное использование этой сессии в браузере может отозвать доступ. Если сессия истечёт или будет закрыта, понадобится новая cookie.</p>
             </div>
-            <p id="token-expiry" class="hint" hidden></p>
           </div>
+          <p id="token-expiry" class="hint" hidden></p>
           <div id="new-api-user-settings"><label for="provider-user-id">New-Api-User <span class="muted">· необязательно</span></label><input id="provider-user-id" inputmode="numeric" pattern="[0-9]*" placeholder="ID пользователя из заголовков запроса">
           <p class="hint">Только для старых версий New API; новые этот заголовок не используют. Скопируйте New-Api-User из того же запроса.</p>
           </div>

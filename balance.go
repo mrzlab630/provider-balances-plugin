@@ -11,6 +11,19 @@ import (
 	"time"
 )
 
+const (
+	apiTypeNewAPI   = "new-api"
+	apiTypeAnyModel = "anymodel"
+	apiTypeTooken   = "tooken"
+)
+
+func normalizedAPIType(value string) string {
+	if value == "" {
+		return apiTypeNewAPI
+	}
+	return value
+}
+
 type balance struct {
 	Quota       float64   `json:"quota"`
 	Amount      float64   `json:"amount"`
@@ -77,8 +90,11 @@ func normalizeURL(raw string) (string, error) {
 }
 
 func fetchBalance(ctx context.Context, provider provider) (*balance, error) {
-	if provider.APIType == apiTypeAnyModel {
+	switch provider.APIType {
+	case apiTypeAnyModel:
 		return fetchAnyModelBalance(ctx, provider)
+	case apiTypeTooken:
+		return fetchTookenBalance(ctx, provider)
 	}
 	req, err := newJSONRequest(ctx, http.MethodGet, provider.URL+"/api/user/self", nil)
 	if err != nil {

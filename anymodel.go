@@ -8,18 +8,6 @@ import (
 	"time"
 )
 
-const (
-	apiTypeNewAPI   = "new-api"
-	apiTypeAnyModel = "anymodel"
-)
-
-func normalizedAPIType(value string) string {
-	if value == "" {
-		return apiTypeNewAPI
-	}
-	return value
-}
-
 var anyModelErrors = responseErrors{
 	network:      errors.New("Не удалось связаться с AnyModel: проверьте URL, сеть и сертификат"),
 	unauthorized: errors.New("Сессия AnyModel истекла или отозвана. Войдите в личный кабинет и обновите Cookie с am_session"),

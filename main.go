@@ -32,7 +32,7 @@ import (
 )
 
 const pluginID = "provider-balances"
-const pluginVersion = "0.5.1"
+const pluginVersion = "0.6.0"
 const pluginRepository = "https://github.com/mrzlab630/provider-balances-plugin"
 const apiPath = "/v0/management/provider-balances"
 const resourcePath = "/v0/resource/plugins/provider-balances"
@@ -192,7 +192,7 @@ func dispatch(method string, raw []byte) (any, error) {
 				map[string]string{"Method": "POST", "Path": apiPath + "/refresh"},
 			},
 			"resources": []any{
-				map[string]string{"Path": "/balances", "Menu": "Балансы поставщиков", "Description": "New API и AnyModel: баланс аккаунта по нажатию на кошелёк"},
+				map[string]string{"Path": "/balances", "Menu": "Балансы поставщиков", "Description": "Балансы аккаунтов New API, AnyModel и tooken.club"},
 				map[string]string{"Path": "/app.js"},
 				map[string]string{"Path": "/styles.css"},
 			},

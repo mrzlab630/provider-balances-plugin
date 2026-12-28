@@ -1,7 +1,7 @@
 # Provider Balances for CLIProxyAPI
 
-A C ABI plugin with a Russian-language page for New API and AnyModel account balances.
-Version **0.5.1**, tested with CLIProxyAPI **8.0.31** on Linux amd64.
+A C ABI plugin with a Russian-language page for New API, AnyModel and tooken.club account balances.
+Version **0.6.0**, tested with CLIProxyAPI **8.1.35** on Linux amd64.
 
 Source: [mrzlab630/provider-balances-plugin](https://github.com/mrzlab630/provider-balances-plugin).
 See [CHANGELOG.md](CHANGELOG.md) for version history.
@@ -45,6 +45,21 @@ The management API uses api_type: "anymodel" (or "new-api" for New API).
 Successful AnyModel balances contain amount, unit: "USD", and tokens; quota
 mirrors the raw token count. Manual currency selection still changes only the
 money label and never the token count.
+
+## tooken.club
+
+1. Sign in to tooken.club and find `GET /api/club/keys` in the browser's Network tab.
+2. In the plugin settings, add a **tooken.club** provider and paste the request's
+   `Authorization` value. The `Bearer` prefix is optional. The plugin supplies the site URL.
+3. Save the provider and click its wallet button to check the balance.
+
+The plugin displays `data.balance` directly in balance units. The currency
+selector can change the label. When the Bearer token expires, sign in again
+and replace it in the provider settings. A failed request preserves the last
+successful balance and its timestamp.
+
+For the management API, set `api_type` to `tooken` and `auth_mode` to `bearer`.
+Omit `url` to use https://tooken.club.
 
 ## New API authentication
 
@@ -163,7 +178,7 @@ finish after an edit or removal cannot overwrite the newer settings.
 
 ## Installation
 
-Requires a CLIProxyAPI build with C ABI plugin support. Version 8.0.31 on
+Requires a CLIProxyAPI build with C ABI plugin support. Version 8.1.35 on
 Linux amd64 has been verified. Building requires Go 1.26+, CGO and a C compiler;
 Node.js is used only to check the embedded JavaScript.
 
@@ -180,7 +195,7 @@ go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 The library is built inside the checkout (`build/` is ignored by git), not in
 a shared directory such as `/tmp`. The UI is embedded in the library; no
 frontend dependency installation is needed. The `v0.1.0` library filename is retained for existing installations;
-the plugin metadata reports **0.5.1**. Keep only one copy of the plugin in the
+the plugin metadata reports **0.6.0**. Keep only one copy of the plugin in the
 host's discovery directory.
 
 For a first installation, copy the built library to

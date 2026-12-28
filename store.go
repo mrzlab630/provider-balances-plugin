@@ -234,16 +234,27 @@ func (store *providerStore) save(p provider) (providerView, error) {
 func normalizeProviderInput(p *provider) error {
 	p.Name, p.Token, p.UserID = strings.TrimSpace(p.Name), strings.TrimSpace(p.Token), strings.TrimSpace(p.UserID)
 	p.APIType = normalizedAPIType(strings.TrimSpace(p.APIType))
-	if p.APIType != apiTypeNewAPI && p.APIType != apiTypeAnyModel {
-		return errors.New("Выберите тип API: New API или AnyModel")
-	}
-	if p.APIType == apiTypeAnyModel {
+	switch p.APIType {
+	case apiTypeNewAPI:
+	case apiTypeAnyModel:
 		if p.AuthMode != "cookie" {
 			return errors.New("Для AnyModel нужна авторизация Cookie сессии")
 		}
 		if p.AutoRefresh || p.RefreshCookie != "" || p.UserID != "" {
 			return errors.New("Для AnyModel не используются New-Api-User и автообновление Bearer New API")
 		}
+	case apiTypeTooken:
+		if p.AuthMode != "bearer" {
+			return errTookenAuthMode
+		}
+		if p.AutoRefresh || p.RefreshCookie != "" || p.UserID != "" {
+			return errors.New("Для tooken.club достаточно Bearer-токена. Уберите New-Api-User и настройки автообновления New API")
+		}
+		if strings.TrimSpace(p.URL) == "" {
+			p.URL = tookenURL
+		}
+	default:
+		return errors.New("Выберите поддерживаемый тип поставщика")
 	}
 	if p.AuthMode != "bearer" && p.AutoRefresh {
 		return errors.New("Автообновление доступно для Bearer-токена")
@@ -276,6 +287,9 @@ func normalizeProviderInput(p *provider) error {
 	var err error
 	if p.URL, err = normalizeURL(p.URL); err != nil {
 		return err
+	}
+	if p.APIType == apiTypeTooken && p.URL != tookenURL {
+		return errors.New("Для tooken.club укажите https://tooken.club")
 	}
 	if p.AuthMode != "bearer" && p.AuthMode != "cookie" {
 		return errors.New("Выберите способ авторизации")

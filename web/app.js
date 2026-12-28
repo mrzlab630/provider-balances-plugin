@@ -92,7 +92,7 @@ function render() {
       const custom = provider.currency === 'CUSTOM' && !!balance.display_unit;
       const code = balance.display_unit || balance.unit;
       const currency = custom ? undefined : currencyOptions.get(code);
-      const digits = raw ? 0 : custom || currency?.parentElement.dataset.digits === '8' ? 8 : 4;
+      const digits = raw ? 0 : provider.api_type === 'tooken' || custom || currency?.parentElement.dataset.digits === '8' ? 8 : 4;
       value.textContent = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: digits}).format(balance.amount);
       const unit = raw ? (balance.unit === 'quota' ? 'квота' : 'токены') : custom ? code : currency?.dataset.symbol || (code === 'units' ? 'ед.' : code);
       const unitLabel = element('span', 'unit', unit);
@@ -136,28 +136,31 @@ function render() {
 }
 
 function authHint() {
-  const anymodel = $('api-type').value === 'anymodel';
+  const apiType = $('api-type').value;
   const cookie = $('auth-mode').value === 'cookie';
-  const auto = !cookie && $('auto-refresh').checked;
+  const canAutoRefresh = apiType === 'new-api' && !cookie;
+  const auto = canAutoRefresh && $('auto-refresh').checked;
   const provider = providers.find(item => item.id === editingID);
-  const sameAPI = (provider?.api_type || 'new-api') === $('api-type').value;
-  const savedCookie = sameAPI && provider?.has_refresh_cookie && provider.auth_mode === 'bearer' && $('provider-url').value.trim().replace(/\/$/, '') === provider.url && $('provider-user-id').value.trim() === (provider.user_id || '');
-  $('bearer-refresh-settings').hidden = cookie;
-  $('auto-refresh').disabled = cookie;
+  const sameProvider = (provider?.api_type || 'new-api') === apiType && (apiType === 'tooken' || $('provider-url').value.trim().replace(/\/$/, '') === provider?.url);
+  const savedCookie = sameProvider && provider?.has_refresh_cookie && provider.auth_mode === 'bearer' && $('provider-user-id').value.trim() === (provider.user_id || '');
+  $('bearer-refresh-settings').hidden = !canAutoRefresh;
+  $('auto-refresh').disabled = !canAutoRefresh;
   $('refresh-cookie-field').hidden = !auto;
   $('refresh-cookie').disabled = !auto;
   $('refresh-cookie').required = auto && !savedCookie;
   $('refresh-cookie').placeholder = savedCookie ? 'Сохранена · оставьте пустым, чтобы не менять' : 'Cookie из запроса /api/user/auth/refresh';
-  const savedToken = sameAPI && provider?.has_token && $('auth-mode').value === provider.auth_mode && $('provider-url').value.trim().replace(/\/$/, '') === provider.url;
+  const savedToken = sameProvider && provider?.has_token && $('auth-mode').value === provider.auth_mode;
   $('provider-token').required = !auto && !savedToken;
   $('token-label').textContent = cookie ? 'Cookie сессии' : 'Токен доступа';
-  $('token-hint').textContent = anymodel
+  $('token-hint').textContent = apiType === 'tooken'
+    ? 'В DevTools → Network скопируйте значение Authorization из запроса GET /api/club/keys. Когда токен истечёт, войдите на tooken.club и замените его здесь.'
+    : apiType === 'anymodel'
     ? 'Скопируйте весь Request Headers → Cookie из запроса /api/me. Нужна cookie am_session; дополнительные cookies защиты сайта тоже можно оставить. При завершении сессии замените Cookie здесь.'
     : cookie
     ? 'Только для старых версий New API: значение Cookie из Request Headers запроса /api/user/self. Новые версии принимают только токен (Bearer).'
     : auto ? 'Необязательно: сервер получит Bearer-токен по HttpOnly cookie из запроса обновления.'
     : 'Новые версии New API: создайте в личном кабинете токен доступа с правом profile:read — он не требует обновления. Старые версии: значение Authorization из запроса /api/user/self в DevTools → Network.';
-  const expiry = provider?.token_expires_at;
+  const expiry = sameProvider ? provider?.token_expires_at : undefined;
   $('token-expiry').hidden = cookie || !expiry;
   if (expiry) $('token-expiry').textContent = 'Срок текущего токена: ' + new Date(expiry * 1000).toLocaleString('ru-RU') + (provider?.token_refreshed_at ? '. Автообновлён: ' + new Date(provider.token_refreshed_at).toLocaleString('ru-RU') : '');
 }
@@ -193,19 +196,28 @@ function editProvider(id = '') {
 }
 
 function apiTypeHint() {
-  const anymodel = $('api-type').value === 'anymodel';
-  $('api-type-hint').textContent = anymodel
+  const apiType = $('api-type').value;
+  const anymodel = apiType === 'anymodel';
+  const tooken = apiType === 'tooken';
+  const newAPI = apiType === 'new-api';
+  $('api-type-hint').textContent = tooken
+    ? 'Баланс аккаунта tooken.club. Вход через Bearer-токен личного кабинета.'
+    : anymodel
     ? 'Баланс в USD и остаток токенов AnyModel. Вход через Cookie личного кабинета.'
     : 'Баланс аккаунта поставщика на базе New API. Вход через токен доступа (Bearer); Cookie — только для старых версий.';
   $('provider-url-hint').textContent = anymodel
     ? 'Адрес сайта: https://anymodel.org, без /app/dashboard и /api/me.'
     : 'Адрес сайта личного кабинета. Без /console и /api/user/self.';
-  $('new-api-user-settings').hidden = anymodel;
-  $('provider-user-id').disabled = anymodel;
-  $('auth-mode').disabled = anymodel;
+  $('provider-url-settings').hidden = tooken;
+  $('provider-url').disabled = tooken;
+  $('new-api-user-settings').hidden = !newAPI;
+  $('provider-user-id').disabled = !newAPI;
+  $('auth-mode').disabled = !newAPI;
   if (anymodel) {
     $('auth-mode').value = 'cookie';
     if (!$('provider-url').value.trim()) $('provider-url').value = 'https://anymodel.org';
+  } else if (tooken) {
+    $('auth-mode').value = 'bearer';
   }
   authHint();
   currencyHint();
@@ -278,14 +290,15 @@ $('provider-currency').addEventListener('change', currencyHint);
 $('provider-form').addEventListener('submit', async event => {
   event.preventDefault();
   const currentGeneration = generation;
+  const autoRefresh = !$('auto-refresh').disabled && $('auto-refresh').checked;
   $('save-provider').disabled = true;
   try {
     const {provider} = await api('/providers', 'PUT', {
-      id: editingID, name: $('provider-name').value, url: $('provider-url').value, api_type: $('api-type').value,
-      auth_mode: $('auth-mode').value, token: $('provider-token').value, user_id: $('api-type').value === 'anymodel' ? '' : $('provider-user-id').value,
+      id: editingID, name: $('provider-name').value, url: $('provider-url').disabled ? '' : $('provider-url').value, api_type: $('api-type').value,
+      auth_mode: $('auth-mode').value, token: $('provider-token').value, user_id: $('provider-user-id').disabled ? '' : $('provider-user-id').value,
       currency: $('provider-currency').value, custom_currency: $('custom-currency').value,
-      auto_refresh: $('auth-mode').value === 'bearer' && $('auto-refresh').checked,
-      refresh_cookie: $('auth-mode').value === 'bearer' && $('auto-refresh').checked ? $('refresh-cookie').value : '',
+      auto_refresh: autoRefresh,
+      refresh_cookie: autoRefresh ? $('refresh-cookie').value : '',
     });
     if (currentGeneration !== generation) return;
     const index = providers.findIndex(item => item.id === provider.id);
