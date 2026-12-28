@@ -6,20 +6,45 @@
   <title>Балансы поставщиков · CLIProxyAPI</title>
   <link rel="stylesheet" href="./styles.css">
   <script src="./app.js" defer></script>
+  <script src="./pricing.js" defer></script>
 </head>
 <body>
 <main>
-  <header><div><p class="eyebrow">CLIProxyAPI / NEW API / ANYMODEL</p><h1>Балансы поставщиков</h1><p class="muted">Проверяйте остаток на аккаунтах в одном месте.</p></div><button id="logout" hidden>Выйти</button></header>
+  <header><h1>Балансы поставщиков</h1><button id="logout" hidden>Выйти</button></header>
   <p id="notice" role="status" aria-live="polite" hidden></p>
   <section id="login" class="panel login">
     <h2>Подключение к панели</h2><p class="muted">Введите ключ управления CLIProxyAPI. Он действует только в этой открытой вкладке.</p>
     <form id="login-form"><label for="management-key">Ключ управления</label><input id="management-key" type="password" autocomplete="off" required><button class="primary" type="submit">Подключиться</button></form>
   </section>
   <div id="app" hidden>
-    <nav aria-label="Разделы"><button id="balances-tab" class="active" aria-current="page">Балансы</button><button id="settings-tab">Настройки</button></nav>
+    <nav aria-label="Разделы"><button id="balances-tab" class="active" aria-current="page">Балансы</button><button id="pricing-tab">Цены моделей</button><button id="settings-tab">Настройки</button></nav>
     <section id="balances">
       <div class="section-heading"><div><h2>Мои поставщики</h2><p class="muted">Нажмите на кошелёк, чтобы запросить актуальный баланс.</p></div><button id="add-from-balances" class="primary">+ Добавить поставщика</button></div>
       <div id="cards" class="cards"></div>
+    </section>
+    <section id="pricing" hidden>
+      <div class="section-heading">
+        <div><h2>Сравнение цен</h2><p class="muted">Тарифы в USD из каталогов поставщиков. Для текста укажите объём одного запроса.</p></div>
+        <button id="pricing-reload" type="button">Обновить цены</button>
+      </div>
+      <div class="panel pricing-controls">
+        <div class="pricing-filter"><label for="pricing-query">Модель</label><input id="pricing-query" type="search" placeholder="Например, Claude Opus" autocomplete="off"></div>
+        <div class="pricing-filter"><label for="pricing-kind">Тип модели</label><select id="pricing-kind">
+          <option value="llm">Текст</option><option value="image">Изображения</option><option value="video">Видео</option><option value="audio">Аудио</option><option value="decision">Принятие решений</option><option value="">Все модели</option>
+        </select></div>
+        <div class="pricing-filter pricing-token-filter"><label for="pricing-input">Входные токены</label><input id="pricing-input" type="number" min="0" max="1000000000" step="1" value="100000"></div>
+        <div class="pricing-filter pricing-token-filter"><label for="pricing-output">Выходные токены</label><input id="pricing-output" type="number" min="0" max="1000000000" step="1" value="25000"></div>
+        <div class="pricing-filter pricing-token-filter"><label for="pricing-cache">Доля чтения кэша, %</label><input id="pricing-cache" type="number" min="0" max="100" value="0"></div>
+        <div id="pricing-video-filter" class="pricing-filter" hidden><label for="pricing-seconds">Длительность, с</label><input id="pricing-seconds" type="number" min="1" max="3600" step="1" value="5"></div>
+        <label class="checkbox-label pricing-only" for="pricing-comparable"><input id="pricing-comparable" type="checkbox">Только с сопоставимыми ценами от двух поставщиков</label>
+      </div>
+      <ul id="pricing-sources" class="pricing-sources" aria-label="Каталоги"></ul>
+      <p id="pricing-state" role="status" class="muted" hidden></p>
+      <section id="pricing-families" class="pricing-families" aria-labelledby="pricing-families-title" hidden>
+        <h3 id="pricing-families-title">Топ по семействам</h3>
+        <div id="pricing-family-results" class="pricing-family-results"></div>
+      </section>
+      <div id="pricing-results" class="pricing-results"></div>
     </section>
     <section id="settings" hidden>
       <div class="section-heading"><div><h2>Настройки поставщиков</h2></div></div>

@@ -37,7 +37,7 @@ async function api(path, method = 'GET', body) {
 }
 
 function showTab(name) {
-  for (const tab of ['balances', 'settings']) {
+  for (const tab of ['balances', 'pricing', 'settings']) {
     $(tab).hidden = tab !== name;
     $(tab + '-tab').classList.toggle('active', tab === name);
     if (tab === name) $(tab + '-tab').setAttribute('aria-current', 'page');
@@ -271,6 +271,7 @@ $('logout').addEventListener('click', () => {
   refreshing.clear();
   refreshErrors.clear();
   editProvider();
+  showTab('balances');
   $('app').hidden = true;
   $('login').hidden = false;
   $('logout').hidden = true;

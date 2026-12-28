@@ -45,6 +45,8 @@ func handleManagement(store *providerStore, req managementRequest) managementRes
 			asset, mime = "index.html", "text/html; charset=utf-8"
 		case resourcePath + "/app.js":
 			asset, mime = "app.js", "text/javascript; charset=utf-8"
+		case resourcePath + "/pricing.js":
+			asset, mime = "pricing.js", "text/javascript; charset=utf-8"
 		case resourcePath + "/styles.css":
 			asset, mime = "styles.css", "text/css; charset=utf-8"
 		}
@@ -69,6 +71,8 @@ func handleManagement(store *providerStore, req managementRequest) managementRes
 	switch {
 	case req.Method == http.MethodGet && req.Path == apiPath+"/providers":
 		return jsonResponse(200, map[string]any{"providers": store.list()})
+	case req.Method == http.MethodGet && req.Path == apiPath+"/pricing":
+		return jsonResponse(200, map[string]any{"catalogs": store.pricing(context.Background())})
 	case req.Method == http.MethodPut && req.Path == apiPath+"/providers":
 		// Decode only editable fields; cached balances are owned by the server.
 		var input provider

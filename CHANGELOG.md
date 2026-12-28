@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 — 2026-12-28
+
+- Add model price comparisons for tooken.club, AnyModel, Byesu and NewAPI APIAW
+  with source status, provider rankings, workload estimates and model limits.
+- Show Claude Opus, Claude Fable, GPT Astra and GPT Sol from newest to oldest,
+  with the lowest quote for each version.
+
 ## 0.6.0 — 2026-12-28
 
 - Add tooken.club as a provider type. Read `data.balance` from

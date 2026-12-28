@@ -1,7 +1,9 @@
 # Provider Balances for CLIProxyAPI
 
-A C ABI plugin with a Russian-language page for New API, AnyModel and tooken.club account balances.
-Version **0.6.0**, tested with CLIProxyAPI **8.1.35** on Linux amd64.
+A C ABI plugin with a Russian-language interface for New API, AnyModel and
+tooken.club account balances. It compares model prices from tooken.club,
+AnyModel, Byesu and NewAPI APIAW.
+Version **0.7.0**, tested with CLIProxyAPI **8.1.35** on Linux amd64.
 
 Source: [mrzlab630/provider-balances-plugin](https://github.com/mrzlab630/provider-balances-plugin).
 See [CHANGELOG.md](CHANGELOG.md) for version history.
@@ -17,6 +19,44 @@ Select the provider type when adding an account. Existing records without an
 api_type field remain New API providers; their saved credentials and balances
 continue to work. Changing a provider's API type requires re-entering its
 credential and clears the cached balance.
+
+## Model prices
+
+Open **Цены моделей** to compare catalog prices from tooken.club, AnyModel,
+Byesu and NewAPI APIAW. The tab loads the catalogs when opened. Use **Обновить
+цены** to fetch current prices. Search by model or choose a model type. Expand
+a result to see provider model IDs, routes or groups, unit rates, and available
+limits and statistics. The ranking shows the lowest eligible quote and the
+savings against the next distinct provider. Use the checkbox to require
+comparable quotes from at least two providers.
+
+The **Топ по семействам** section lists Claude Opus, Claude Fable, GPT Astra and
+GPT Sol from newest to oldest by model version. Each version shows the lowest
+quote for the selected request. Choose a version to open its provider tariffs.
+
+For text, enter input and output tokens per request and optionally the share
+of input read from cache. Token tariffs are shown in USD per million tokens.
+The estimate includes input, output and cache reads. For video, enter the
+duration in seconds. The comparison groups media quotes by model, billing unit
+and reported resolution or image size. Offers whose reported limits rule out
+the selected workload are excluded from the ranking.
+
+The management endpoint `GET /v0/management/provider-balances/pricing` returns
+the normalized catalogs and per-provider availability messages. Use the same
+management key as the balances page. Provider credentials stay server-side.
+
+- **tooken.club** uses `GET /api/club/models` with the saved Bearer token and
+  falls back to the public `/api/club/catalog` with a notice when applicable.
+- **AnyModel** uses `GET /api/me/models?kinds=llm,decision,image,video` with the
+  saved session Cookie. It converts credits to USD using the account balance's
+  reported credit and USD values. For image tariffs with scales, the comparison
+  uses 1024 × 1024 and medium quality when offered.
+- **Byesu** and **NewAPI APIAW** use their public `/api/pricing` catalogs and
+  apply the published multiplier for each group. The calculator supports
+  static, linear token and published media rates, including prompt-length and
+  resolution tiers. Offers with other dynamic formulas appear with a pricing
+  note. Quotes for video with a reference clip show the unit rate and require
+  the reference duration for a total. Check which groups your key can use.
 
 ## AnyModel
 
@@ -187,15 +227,17 @@ Clone and build:
 ```sh
 git clone https://github.com/mrzlab630/provider-balances-plugin.git
 cd provider-balances-plugin
+git checkout v0.7.0
 go test -race ./...
 node --check web/app.js
+node --check web/pricing.js
 go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 ```
 
 The library is built inside the checkout (`build/` is ignored by git), not in
 a shared directory such as `/tmp`. The UI is embedded in the library; no
 frontend dependency installation is needed. The `v0.1.0` library filename is retained for existing installations;
-the plugin metadata reports **0.6.0**. Keep only one copy of the plugin in the
+the plugin metadata reports **0.7.0**. Keep only one copy of the plugin in the
 host's discovery directory.
 
 For a first installation, copy the built library to
@@ -302,6 +344,7 @@ From the repository directory:
 ```sh
 go test -race ./...
 node --check web/app.js
+node --check web/pricing.js
 go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 ```
 
