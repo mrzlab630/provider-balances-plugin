@@ -2,8 +2,8 @@
 
 A C ABI plugin with a Russian-language interface for New API, AnyModel,
 tooken.club and OrcaRouter account balances. It compares model prices from
-tooken.club, AnyModel, Byesu and NewAPI APIAW.
-Version **0.8.0**, tested with CLIProxyAPI **8.1.35** on Linux amd64.
+tooken.club, AnyModel, Byesu, NewAPI APIAW and OrcaRouter.
+Version **0.9.0**, tested with CLIProxyAPI **8.1.35** on Linux amd64.
 
 Source: [mrzlab630/provider-balances-plugin](https://github.com/mrzlab630/provider-balances-plugin).
 See [CHANGELOG.md](CHANGELOG.md) for version history.
@@ -23,9 +23,9 @@ credential and clears the cached balance.
 ## Model prices
 
 Open **Цены моделей** to compare catalog prices from tooken.club, AnyModel,
-Byesu and NewAPI APIAW. The tab loads the catalogs when opened. Use **Обновить
-цены** to fetch current prices. Search by model or choose a model type. Expand
-a result to see provider model IDs, routes or groups, unit rates, and available
+Byesu, NewAPI APIAW and OrcaRouter. The tab loads the catalogs when opened.
+Use **Обновить цены** to fetch current prices. Search by model or choose a model
+type. Expand a result to see provider model IDs, routes or groups, unit rates, and available
 limits and statistics. The ranking shows the lowest eligible quote and the
 savings against the next distinct provider. Use the checkbox to require
 comparable quotes from at least two providers.
@@ -57,6 +57,14 @@ management key as the balances page. Provider credentials stay server-side.
   resolution tiers. Offers with other dynamic formulas appear with a pricing
   note. Quotes for video with a reference clip show the unit rate and require
   the reference duration for a total. Check which groups your key can use.
+- **OrcaRouter** uses `GET /api/pricing?workspace_id=<id>` with the Workspace ID,
+  `New-Api-User` and Cookie already saved for balance checks. When several
+  workspaces are configured, the latest successful balance check takes precedence.
+  Prices use the effective group ratio and the workspace or model discount.
+  OrcaRouter's managed routes use their published rates. The comparison groups
+  models by name and shows the full OrcaRouter IDs in the offer details.
+  Models with timed, tiered or otherwise parameter-dependent rates appear
+  with a note when a quote cannot be calculated.
 
 ## AnyModel
 
@@ -251,7 +259,7 @@ Clone and build:
 ```sh
 git clone https://github.com/mrzlab630/provider-balances-plugin.git
 cd provider-balances-plugin
-git checkout v0.8.0
+git checkout v0.9.0
 go test -race ./...
 node --check web/app.js
 node --check web/pricing.js
@@ -261,7 +269,7 @@ go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 The library is built inside the checkout (`build/` is ignored by git), not in
 a shared directory such as `/tmp`. The UI is embedded in the library; no
 frontend dependency installation is needed. The `v0.1.0` library filename is retained for existing installations;
-the plugin metadata reports **0.8.0**. Keep only one copy of the plugin in the
+the plugin metadata reports **0.9.0**. Keep only one copy of the plugin in the
 host's discovery directory.
 
 For a first installation, copy the built library to
@@ -393,3 +401,6 @@ No real AnyModel account was contacted by these tests.
 For the 0.8.0 integrations, live checks confirmed Tooken background renewal
 with rotation of the access token and refresh cookie, and an OrcaRouter
 workspace balance with the saved session Cookie and `New-Api-User` header.
+
+For 0.9.0, a live refresh loaded all five pricing catalogs and found
+comparable OrcaRouter offers in the tooken.club, Byesu and NewAPI APIAW catalogs.

@@ -66,6 +66,9 @@ func TestManagementPricingFallsBackToPublicTookenCatalog(t *testing.T) {
 	if _, err := store.save(provider{Name: "Tooken", APIType: apiTypeTooken, AuthMode: "bearer", Token: "example-token"}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := store.save(provider{Name: "OrcaRouter", APIType: apiTypeOrcaRouter, AuthMode: "cookie", WorkspaceID: "42", UserID: "84", Token: "session=example-session"}); err != nil {
+		t.Fatal(err)
+	}
 	client := providerClient
 	defer func() { providerClient = client }()
 	mock := *client
@@ -90,6 +93,11 @@ func TestManagementPricingFallsBackToPublicTookenCatalog(t *testing.T) {
 			status = 503
 		case apiawPricingURL:
 			body = `{"success":true,"group_ratio":{"media":0.97},"data":[{"model_name":"test-video","quota_type":1,"enable_groups":["media"],"display_pricing":{"unit":"second","rates":[{"tier":"480p","price":0.42},{"tier":"480p","price":0.25,"reference_video":true}]}}]}`
+		case orcaRouterURL + "/api/pricing?workspace_id=42":
+			if req.Method != http.MethodGet || req.Header.Get("Cookie") != "session=example-session" || req.Header.Get("New-Api-User") != "84" || req.Header.Get("X-Workspace-Id") != "42" {
+				t.Error("missing saved OrcaRouter credentials or workspace ID")
+			}
+			body = `{"success":true,"workspace_id":42,"effective_group_ratio":1.2,"workspace_discount":0.9,"model_discounts":{"anthropic/claude-opus-5.6":0.5},"data":[{"model_name":"anthropic/claude-opus-5.6","quota_type":0,"model_ratio":2.5,"completion_ratio":5,"cache_ratio":0.1,"context_length":1000000,"max_completion_tokens":128000}]}`
 		default:
 			t.Errorf("unexpected request to %s", req.URL)
 			status = 500
@@ -101,7 +109,7 @@ func TestManagementPricingFallsBackToPublicTookenCatalog(t *testing.T) {
 	var payload struct {
 		Catalogs []pricingCatalog `json:"catalogs"`
 	}
-	if response.StatusCode != 200 || json.Unmarshal(response.Body, &payload) != nil || len(payload.Catalogs) != 4 {
+	if response.StatusCode != 200 || json.Unmarshal(response.Body, &payload) != nil || len(payload.Catalogs) != 5 {
 		t.Fatalf("unexpected response status %d", response.StatusCode)
 	}
 	tooken := payload.Catalogs[0]
@@ -116,7 +124,50 @@ func TestManagementPricingFallsBackToPublicTookenCatalog(t *testing.T) {
 	}
 	expectPrice(t, apiaw.Offers[0].Price, 0.4074)
 	expectPrice(t, apiaw.Offers[1].Price, 0.2425)
-	if strings.Contains(string(response.Body), "example-token") || strings.Contains(string(response.Body), "private-error") {
+	orca := payload.Catalogs[4]
+	if orca.Provider != "OrcaRouter" || orca.Error != "" || len(orca.Offers) != 1 {
+		t.Fatalf("unexpected OrcaRouter catalog: %+v", orca)
+	}
+	offer := orca.Offers[0]
+	if offer.ID != "anthropic/claude-opus-5.6" || offer.Model != "claude-opus-5-6" || offer.Unit != "token" || offer.Context != 1000000 || offer.MaxOutput != 128000 || len(offer.Rates) != 1 {
+		t.Fatalf("unexpected OrcaRouter offer: %+v", offer)
+	}
+	expectPrice(t, offer.Rates[0].Input, 3)
+	expectPrice(t, offer.Rates[0].Output, 15)
+	expectPrice(t, offer.Rates[0].CacheRead, 0.3)
+	if strings.Contains(string(response.Body), "example-token") || strings.Contains(string(response.Body), "example-session") || strings.Contains(string(response.Body), "private-error") {
 		t.Fatal("catalog response exposed the credential or upstream error body")
+	}
+}
+
+func TestOrcaRouterPricingUnitsAndWorkspace(t *testing.T) {
+	const raw = `{"success":true,"workspace_id":"42","effective_group_ratio":1.5,"workspace_discount":0.8,"model_discounts":{"managed/economy":0.1},"data":[
+		{"model_name":"kling/kling-preview","quota_type":1,"model_price":0.066,"per_call_unit":"second","output_modalities":["video"]},
+		{"model_name":"managed/economy","quota_type":0,"model_ratio":0.3,"completion_ratio":4,"is_routed":true},
+		{"model_name":"deepseek/deepseek-test","quota_type":0,"model_ratio":0.121,"completion_ratio":3,"timed_pricing":{"timezone":"UTC","windows":[]}},
+		{"model_name":"openai/gpt-test","quota_type":0,"model_ratio":5,"completion_ratio":4.5,"tiered_pricing":true},
+		{"model_name":"openai/tts-test","quota_type":0,"model_ratio":7.5,"completion_ratio":1,"token_unit":"character"},
+		{"model_name":"anthropic/locked-test","quota_type":0,"model_ratio":1,"completion_ratio":3,"required_tier":"pro"}
+	]}`
+	offers, err := decodeOrcaRouterPricing([]byte(raw), "42")
+	if err != nil || len(offers) != 6 {
+		t.Fatalf("unexpected OrcaRouter offers: %+v, %v", offers, err)
+	}
+	if video := offers[0]; video.Kind != "video" || video.Unit != "second" {
+		t.Fatalf("unexpected OrcaRouter video offer: %+v", video)
+	}
+	expectPrice(t, offers[0].Price, 0.0792)
+	if len(offers[1].Rates) != 1 {
+		t.Fatalf("missing routed offer rates: %+v", offers[1])
+	}
+	expectPrice(t, offers[1].Rates[0].Input, 0.6)
+	expectPrice(t, offers[1].Rates[0].Output, 2.4)
+	for _, offer := range offers[2:] {
+		if offer.Price != nil || len(offer.Rates) != 0 || offer.Note == "" {
+			t.Errorf("ineligible OrcaRouter offer received a quote: %+v", offer)
+		}
+	}
+	if _, err := decodeOrcaRouterPricing([]byte(raw), "43"); err == nil {
+		t.Fatal("accepted an OrcaRouter catalog for another workspace")
 	}
 }

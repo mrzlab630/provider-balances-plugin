@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0 — 2026-12-29
+
+- Add OrcaRouter to model price comparison using the workspace and session
+  already saved for balance checks. Apply the workspace group multiplier and
+  the workspace or model discount to supported rates.
+- Match OrcaRouter models by name across catalogs and keep their full IDs in
+  the offer details. Display an explanation when a rate cannot be compared.
+
 ## 0.8.0 — 2026-12-29
 
 - Enable automatic Bearer renewal for tooken.club using the shared New API

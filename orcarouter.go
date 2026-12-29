@@ -24,22 +24,27 @@ var orcaRouterErrors = responseErrors{
 	invalid:      errors.New("Получен некорректный ответ OrcaRouter. Ожидался JSON billing-alerts"),
 }
 
-func fetchOrcaRouterBalance(ctx context.Context, p provider) (*balance, error) {
+func requestOrcaRouter(ctx context.Context, p provider, path string, errs responseErrors) ([]byte, error) {
 	if p.AuthMode != "cookie" {
 		return nil, errOrcaRouterAuthMode
 	}
 	if p.UserID == "" {
 		return nil, errOrcaRouterUserID
 	}
-	endpoint := orcaRouterURL + "/api/workspaces/" + url.PathEscape(p.WorkspaceID) + "/billing-alerts"
-	req, err := newJSONRequest(ctx, http.MethodGet, endpoint, nil)
+	req, err := newJSONRequest(ctx, http.MethodGet, orcaRouterURL+path, nil)
 	if err != nil {
 		return nil, errInvalidProviderURL
 	}
 	req.Header.Set("X-Workspace-Id", p.WorkspaceID)
 	req.Header.Set("New-Api-User", p.UserID)
 	req.Header.Set("Cookie", p.Token)
-	raw, _, err := doProviderRequest(req, orcaRouterErrors)
+	raw, _, err := doProviderRequest(req, errs)
+	return raw, err
+}
+
+func fetchOrcaRouterBalance(ctx context.Context, p provider) (*balance, error) {
+	path := "/api/workspaces/" + url.PathEscape(p.WorkspaceID) + "/billing-alerts"
+	raw, err := requestOrcaRouter(ctx, p, path, orcaRouterErrors)
 	if err != nil {
 		return nil, err
 	}

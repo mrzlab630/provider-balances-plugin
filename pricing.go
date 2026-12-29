@@ -65,14 +65,16 @@ func (store *providerStore) pricing(ctx context.Context) []pricingCatalog {
 	store.mu.Lock()
 	anyModel := store.pricingAccount(apiTypeAnyModel, anyModelPricingURL, "cookie")
 	tooken := store.pricingAccount(apiTypeTooken, tookenURL, "bearer")
+	orcaRouter := store.pricingAccount(apiTypeOrcaRouter, orcaRouterURL, "cookie")
 	store.mu.Unlock()
 
-	catalogs := make([]pricingCatalog, 4)
+	catalogs := make([]pricingCatalog, 5)
 	var wg sync.WaitGroup
 	wg.Go(func() { catalogs[0] = loadTookenPricing(ctx, tooken) })
 	wg.Go(func() { catalogs[1] = loadAnyModelPricing(ctx, anyModel) })
 	wg.Go(func() { catalogs[2] = loadNewAPIPricing(ctx, "Byesu", byesuPricingURL) })
 	wg.Go(func() { catalogs[3] = loadNewAPIPricing(ctx, "NewAPI APIAW", apiawPricingURL) })
+	wg.Go(func() { catalogs[4] = loadOrcaRouterPricing(ctx, orcaRouter) })
 	wg.Wait()
 	return catalogs
 }
@@ -82,6 +84,9 @@ func (store *providerStore) pricingAccount(apiType, url, mode string) provider {
 	var selected provider
 	for _, p := range store.providers {
 		if p.APIType != apiType || p.URL != url || p.AuthMode != mode || p.Token == "" {
+			continue
+		}
+		if apiType == apiTypeOrcaRouter && (p.WorkspaceID == "" || p.UserID == "") {
 			continue
 		}
 		if selected.Token == "" || (p.Balance != nil && (selected.Balance == nil || p.Balance.CheckedAt.After(selected.Balance.CheckedAt))) {
