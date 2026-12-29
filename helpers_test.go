@@ -29,6 +29,12 @@ func newTestServer(t *testing.T, handler http.HandlerFunc) *httptest.Server {
 	return server
 }
 
+type testTransport func(*http.Request) (*http.Response, error)
+
+func (transport testTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return transport(req)
+}
+
 func TestWithCookie(t *testing.T) {
 	for _, tc := range []struct{ header, name, value, want string }{
 		{"", "new_api_refresh", "next", "new_api_refresh=next"},

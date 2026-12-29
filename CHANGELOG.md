@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.0 — 2026-12-29
+
+- Enable automatic Bearer renewal for tooken.club using the shared New API
+  refresh flow. The plugin renews in the background and retries the balance
+  request once after an authorization failure.
+- Add OrcaRouter balances in USD from `data.wallet_dollars` in the workspace
+  billing API. The provider editor asks for the workspace ID, the user ID
+  (`New-Api-User`) and the session Cookie.
+
 ## 0.7.0 — 2026-12-28
 
 - Add model price comparisons for tooken.club, AnyModel, Byesu and NewAPI APIAW

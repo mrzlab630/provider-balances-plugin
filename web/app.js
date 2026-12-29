@@ -57,7 +57,7 @@ function render() {
   $('provider-list').replaceChildren();
   if (!providers.length) {
     const empty = element('div', 'empty');
-    empty.append(element('h3', '', 'Поставщиков пока нет'), element('p', '', 'Добавьте имя, URL сайта и токен во вкладке «Настройки».'));
+    empty.append(element('h3', '', 'Поставщиков пока нет'), element('p', '', 'Добавьте поставщика во вкладке «Настройки».'));
     $('cards').append(empty);
     $('provider-list').append(element('p', 'muted', 'Список пуст'));
   }
@@ -92,7 +92,8 @@ function render() {
       const custom = provider.currency === 'CUSTOM' && !!balance.display_unit;
       const code = balance.display_unit || balance.unit;
       const currency = custom ? undefined : currencyOptions.get(code);
-      const digits = raw ? 0 : provider.api_type === 'tooken' || custom || currency?.parentElement.dataset.digits === '8' ? 8 : 4;
+      const preciseBalance = provider.api_type === 'tooken' || provider.api_type === 'orcarouter';
+      const digits = raw ? 0 : preciseBalance || custom || currency?.parentElement.dataset.digits === '8' ? 8 : 4;
       value.textContent = new Intl.NumberFormat('ru-RU', {maximumFractionDigits: digits}).format(balance.amount);
       const unit = raw ? (balance.unit === 'quota' ? 'квота' : 'токены') : custom ? code : currency?.dataset.symbol || (code === 'units' ? 'ед.' : code);
       const unitLabel = element('span', 'unit', unit);
@@ -138,11 +139,15 @@ function render() {
 function authHint() {
   const apiType = $('api-type').value;
   const cookie = $('auth-mode').value === 'cookie';
-  const canAutoRefresh = apiType === 'new-api' && !cookie;
+  const canAutoRefresh = (apiType === 'new-api' || apiType === 'tooken') && !cookie;
   const auto = canAutoRefresh && $('auto-refresh').checked;
   const provider = providers.find(item => item.id === editingID);
-  const sameProvider = (provider?.api_type || 'new-api') === apiType && (apiType === 'tooken' || $('provider-url').value.trim().replace(/\/$/, '') === provider?.url);
-  const savedCookie = sameProvider && provider?.has_refresh_cookie && provider.auth_mode === 'bearer' && $('provider-user-id').value.trim() === (provider.user_id || '');
+  const sameURL = $('provider-url').disabled || $('provider-url').value.trim().replace(/\/$/, '') === provider?.url;
+  const sameWorkspace = $('provider-workspace-id').disabled || $('provider-workspace-id').value.trim() === provider?.workspace_id;
+  const userID = $('provider-user-id').disabled ? '' : $('provider-user-id').value.trim();
+  const sameOrcaUser = apiType !== 'orcarouter' || !provider?.user_id || userID === provider.user_id;
+  const sameProvider = (provider?.api_type || 'new-api') === apiType && sameURL && sameWorkspace && sameOrcaUser;
+  const savedCookie = sameProvider && provider?.has_refresh_cookie && provider.auth_mode === 'bearer' && userID === (provider.user_id || '');
   $('bearer-refresh-settings').hidden = !canAutoRefresh;
   $('auto-refresh').disabled = !canAutoRefresh;
   $('refresh-cookie-field').hidden = !auto;
@@ -151,14 +156,18 @@ function authHint() {
   $('refresh-cookie').placeholder = savedCookie ? 'Сохранена · оставьте пустым, чтобы не менять' : 'Cookie из запроса /api/user/auth/refresh';
   const savedToken = sameProvider && provider?.has_token && $('auth-mode').value === provider.auth_mode;
   $('provider-token').required = !auto && !savedToken;
+  $('provider-token').placeholder = savedToken ? 'Сохранено · оставьте пустым, чтобы не менять' : '';
   $('token-label').textContent = cookie ? 'Cookie сессии' : 'Токен доступа';
-  $('token-hint').textContent = apiType === 'tooken'
-    ? 'В DevTools → Network скопируйте значение Authorization из запроса GET /api/club/keys. Когда токен истечёт, войдите на tooken.club и замените его здесь.'
+  $('token-hint').textContent = auto
+    ? 'Необязательно. Сервер получит Bearer-токен по Cookie из запроса обновления.'
+    : apiType === 'tooken'
+    ? 'В DevTools → Network скопируйте значение Authorization из запроса GET /api/club/keys.'
     : apiType === 'anymodel'
     ? 'Скопируйте весь Request Headers → Cookie из запроса /api/me. Нужна cookie am_session; дополнительные cookies защиты сайта тоже можно оставить. При завершении сессии замените Cookie здесь.'
+    : apiType === 'orcarouter'
+    ? 'Скопируйте весь Request Headers → Cookie из того же запроса billing-alerts. В заголовке должна быть cookie session.'
     : cookie
     ? 'Только для старых версий New API: значение Cookie из Request Headers запроса /api/user/self. Новые версии принимают только токен (Bearer).'
-    : auto ? 'Необязательно: сервер получит Bearer-токен по HttpOnly cookie из запроса обновления.'
     : 'Новые версии New API: создайте в личном кабинете токен доступа с правом profile:read — он не требует обновления. Старые версии: значение Authorization из запроса /api/user/self в DevTools → Network.';
   const expiry = sameProvider ? provider?.token_expires_at : undefined;
   $('token-expiry').hidden = cookie || !expiry;
@@ -181,14 +190,13 @@ function editProvider(id = '') {
   $('provider-form').reset();
   $('provider-name').value = provider?.name || '';
   $('provider-url').value = provider?.url || '';
+  $('provider-workspace-id').value = provider?.workspace_id || '';
   $('api-type').value = provider?.api_type || 'new-api';
   $('auth-mode').value = provider?.auth_mode || 'bearer';
   $('provider-user-id').value = provider?.user_id || '';
   $('provider-currency').value = provider?.currency || '';
   $('custom-currency').value = provider?.custom_currency || '';
   $('auto-refresh').checked = provider?.auto_refresh || false;
-  $('provider-token').required = !provider;
-  $('provider-token').placeholder = provider?.has_token ? 'Сохранён · оставьте пустым, чтобы не менять' : '';
   $('editor-title').textContent = provider ? 'Настройки: ' + provider.name : 'Новый поставщик';
   $('delete-provider').hidden = !provider;
   apiTypeHint();
@@ -199,25 +207,38 @@ function apiTypeHint() {
   const apiType = $('api-type').value;
   const anymodel = apiType === 'anymodel';
   const tooken = apiType === 'tooken';
+  const orcaRouter = apiType === 'orcarouter';
   const newAPI = apiType === 'new-api';
   $('api-type-hint').textContent = tooken
     ? 'Баланс аккаунта tooken.club. Вход через Bearer-токен личного кабинета.'
     : anymodel
     ? 'Баланс в USD и остаток токенов AnyModel. Вход через Cookie личного кабинета.'
+    : orcaRouter
+    ? 'Баланс рабочего пространства OrcaRouter в USD.'
     : 'Баланс аккаунта поставщика на базе New API. Вход через токен доступа (Bearer); Cookie — только для старых версий.';
   $('provider-url-hint').textContent = anymodel
     ? 'Адрес сайта: https://anymodel.org, без /app/dashboard и /api/me.'
     : 'Адрес сайта личного кабинета. Без /console и /api/user/self.';
-  $('provider-url-settings').hidden = tooken;
-  $('provider-url').disabled = tooken;
-  $('new-api-user-settings').hidden = !newAPI;
-  $('provider-user-id').disabled = !newAPI;
+  $('provider-url-settings').hidden = tooken || orcaRouter;
+  $('provider-url').disabled = tooken || orcaRouter;
+  $('orca-workspace-settings').hidden = !orcaRouter;
+  $('provider-workspace-id').disabled = !orcaRouter;
+  $('provider-workspace-id').required = orcaRouter;
+  $('provider-user-settings').hidden = !newAPI && !orcaRouter;
+  $('provider-user-id').disabled = !newAPI && !orcaRouter;
+  $('provider-user-id').required = orcaRouter;
+  $('provider-user-optional').hidden = orcaRouter;
+  $('provider-user-hint').textContent = orcaRouter
+    ? 'Скопируйте New-Api-User из запроса billing-alerts или найдите поле id объекта user в DevTools → Application → Local Storage на сайте OrcaRouter.'
+    : 'Только для старых версий New API. Скопируйте New-Api-User из того же запроса.';
   $('auth-mode').disabled = !newAPI;
   if (anymodel) {
     $('auth-mode').value = 'cookie';
     if (!$('provider-url').value.trim()) $('provider-url').value = 'https://anymodel.org';
   } else if (tooken) {
     $('auth-mode').value = 'bearer';
+  } else if (orcaRouter) {
+    $('auth-mode').value = 'cookie';
   }
   authHint();
   currencyHint();
@@ -287,6 +308,7 @@ $('api-type').addEventListener('change', apiTypeHint);
 $('auto-refresh').addEventListener('change', authHint);
 $('provider-url').addEventListener('input', authHint);
 $('provider-user-id').addEventListener('input', authHint);
+$('provider-workspace-id').addEventListener('input', authHint);
 $('provider-currency').addEventListener('change', currencyHint);
 $('provider-form').addEventListener('submit', async event => {
   event.preventDefault();
@@ -297,6 +319,7 @@ $('provider-form').addEventListener('submit', async event => {
     const {provider} = await api('/providers', 'PUT', {
       id: editingID, name: $('provider-name').value, url: $('provider-url').disabled ? '' : $('provider-url').value, api_type: $('api-type').value,
       auth_mode: $('auth-mode').value, token: $('provider-token').value, user_id: $('provider-user-id').disabled ? '' : $('provider-user-id').value,
+      workspace_id: $('provider-workspace-id').disabled ? '' : $('provider-workspace-id').value,
       currency: $('provider-currency').value, custom_currency: $('custom-currency').value,
       auto_refresh: autoRefresh,
       refresh_cookie: autoRefresh ? $('refresh-cookie').value : '',

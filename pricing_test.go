@@ -61,12 +61,6 @@ func TestByesuPricingGroupFactorsAndTiers(t *testing.T) {
 	}
 }
 
-type pricingTransport func(*http.Request) (*http.Response, error)
-
-func (transport pricingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	return transport(req)
-}
-
 func TestManagementPricingFallsBackToPublicTookenCatalog(t *testing.T) {
 	store := newTestStore(t)
 	if _, err := store.save(provider{Name: "Tooken", APIType: apiTypeTooken, AuthMode: "bearer", Token: "example-token"}); err != nil {
@@ -75,7 +69,7 @@ func TestManagementPricingFallsBackToPublicTookenCatalog(t *testing.T) {
 	client := providerClient
 	defer func() { providerClient = client }()
 	mock := *client
-	mock.Transport = pricingTransport(func(req *http.Request) (*http.Response, error) {
+	mock.Transport = testTransport(func(req *http.Request) (*http.Response, error) {
 		status, body := 200, ""
 		switch req.URL.String() {
 		case tookenURL + "/api/club/models":

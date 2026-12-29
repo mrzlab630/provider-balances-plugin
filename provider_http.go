@@ -105,6 +105,15 @@ func parseCookieHeader(header string) []*http.Cookie {
 	return (&http.Request{Header: http.Header{"Cookie": {header}}}).Cookies()
 }
 
+func hasValidCookie(header, name string) bool {
+	for _, cookie := range parseCookieHeader(header) {
+		if cookie.Name == name {
+			return cookie.Value != "" && cookie.Valid() == nil
+		}
+	}
+	return false
+}
+
 // withCookie returns a Cookie request header with every cookie called name set
 // to value (appended if absent), keeping the other cookies, such as a WAF
 // clearance, in order. An empty value removes the cookie instead.

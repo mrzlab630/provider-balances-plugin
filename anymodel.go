@@ -19,13 +19,8 @@ var anyModelErrors = responseErrors{
 }
 
 func validateAnyModelCookie(header string) error {
-	for _, cookie := range parseCookieHeader(header) {
-		if cookie.Name == "am_session" {
-			if cookie.Value == "" || cookie.Valid() != nil {
-				break
-			}
-			return nil
-		}
+	if hasValidCookie(header, "am_session") {
+		return nil
 	}
 	return errors.New("Для AnyModel скопируйте заголовок Cookie из запроса /api/me с непустой cookie am_session")
 }

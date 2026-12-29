@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	apiTypeNewAPI   = "new-api"
-	apiTypeAnyModel = "anymodel"
-	apiTypeTooken   = "tooken"
+	apiTypeNewAPI     = "new-api"
+	apiTypeAnyModel   = "anymodel"
+	apiTypeTooken     = "tooken"
+	apiTypeOrcaRouter = "orcarouter"
 )
 
 func normalizedAPIType(value string) string {
@@ -95,6 +96,8 @@ func fetchBalance(ctx context.Context, provider provider) (*balance, error) {
 		return fetchAnyModelBalance(ctx, provider)
 	case apiTypeTooken:
 		return fetchTookenBalance(ctx, provider)
+	case apiTypeOrcaRouter:
+		return fetchOrcaRouterBalance(ctx, provider)
 	}
 	req, err := newJSONRequest(ctx, http.MethodGet, provider.URL+"/api/user/self", nil)
 	if err != nil {

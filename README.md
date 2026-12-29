@@ -1,17 +1,17 @@
 # Provider Balances for CLIProxyAPI
 
-A C ABI plugin with a Russian-language interface for New API, AnyModel and
-tooken.club account balances. It compares model prices from tooken.club,
-AnyModel, Byesu and NewAPI APIAW.
-Version **0.7.0**, tested with CLIProxyAPI **8.1.35** on Linux amd64.
+A C ABI plugin with a Russian-language interface for New API, AnyModel,
+tooken.club and OrcaRouter account balances. It compares model prices from
+tooken.club, AnyModel, Byesu and NewAPI APIAW.
+Version **0.8.0**, tested with CLIProxyAPI **8.1.35** on Linux amd64.
 
 Source: [mrzlab630/provider-balances-plugin](https://github.com/mrzlab630/provider-balances-plugin).
 See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 After installation, open `/v0/resource/plugins/provider-balances/balances`
 on your CLIProxyAPI server. The page is also registered in the host resource menu.
-Enter the CLIProxyAPI management key, select Settings, and add a provider name,
-the provider website URL, and a dashboard credential. Click the wallet on the
+Enter the CLIProxyAPI management key, select Settings, and add a provider with
+its dashboard credentials. Click the wallet on the
 Balances tab to refresh that provider. The page asks for the management key again
 after a reload; it keeps the key only in browser memory.
 
@@ -88,18 +88,46 @@ money label and never the token count.
 
 ## tooken.club
 
-1. Sign in to tooken.club and find `GET /api/club/keys` in the browser's Network tab.
-2. In the plugin settings, add a **tooken.club** provider and paste the request's
-   `Authorization` value. The `Bearer` prefix is optional. The plugin supplies the site URL.
+1. Sign in to tooken.club and open the browser's Network tab.
+2. In the plugin settings, add or edit a **tooken.club** provider. Enable
+   **Автоматически обновлять Bearer-токен** and paste the full `Cookie` header
+   from `POST /api/user/auth/refresh`. If the response sets a new
+   `new_api_refresh` cookie, replace its value in the copied header with the
+   one from the response. The plugin derives `X-Auth-Session` from
+   `new_api_refresh`. You can leave the access token field blank.
 3. Save the provider and click its wallet button to check the balance.
 
+For manual authentication, paste the `Authorization` value from
+`GET /api/club/keys`. The `Bearer` prefix is optional.
+
 The plugin displays `data.balance` directly in balance units. The currency
-selector can change the label. When the Bearer token expires, sign in again
-and replace it in the provider settings. A failed request preserves the last
-successful balance and its timestamp.
+selector can change the label. A failed request preserves the last successful
+balance and its timestamp.
 
 For the management API, set `api_type` to `tooken` and `auth_mode` to `bearer`.
-Omit `url` to use https://tooken.club.
+Omit `url` to use https://tooken.club. To enable renewal, set `auto_refresh` to
+`true` and pass the Cookie header in `refresh_cookie`.
+
+## OrcaRouter
+
+1. Sign in to `https://www.orcarouter.ai`, open the workspace billing page,
+   and find `GET /api/workspaces/<id>/billing-alerts` in DevTools → Network.
+2. Select **OrcaRouter** in the plugin settings. Copy `X-Workspace-Id` and
+   `New-Api-User` into their respective fields, then paste the complete request
+   `Cookie` header in **Cookie сессии**. It must include a nonempty `session`
+   cookie.
+3. Save the provider and click its wallet button to read `data.wallet_dollars`
+   in USD. If the session expires, sign in again and replace the saved Cookie.
+
+OrcaRouter's console reads `New-Api-User` from the `id` property of its `user`
+entry in Local Storage. In DevTools → Console on the signed-in OrcaRouter tab,
+`JSON.parse(localStorage.getItem('user') || 'null')?.id` prints that ID.
+
+For the management API, set `api_type` to `orcarouter`, `auth_mode` to `cookie`,
+`workspace_id` and `user_id` to the numeric IDs as strings, and `token` to the
+Cookie header. The host is supplied by the plugin. Changing either saved ID
+requires entering the Cookie again and clears the previous balance. When
+adding the user ID to an existing record, you can keep the saved Cookie.
 
 ## New API authentication
 
@@ -137,15 +165,12 @@ necessarily authorized to read the dashboard account balance.
 
 ## Automatic Bearer renewal
 
-For providers implementing New API's POST /api/user/auth/refresh, enable
-"Автоматически обновлять Bearer-токен" and paste the value of the
-new_api_refresh cookie. It is an HttpOnly cookie scoped to /api/user/auth, so it
-may be absent from Application → Cookies and document.cookie. In DevTools →
-Network, open POST /api/user/auth/refresh and copy its complete Request Headers
-→ Cookie value. The complete header is accepted, including auxiliary cookies
-such as a provider's browser challenge/device cookie; the refresh credential is
-still required. The public new_api_has_session=1 marker is not a credential and
-cannot refresh a token.
+For tooken.club and other providers that implement `POST /api/user/auth/refresh`,
+enable **Автоматически обновлять Bearer-токен**. In DevTools → Network,
+find the refresh request and copy its complete Request Headers → Cookie
+value. Include the HttpOnly `new_api_refresh` cookie and any auxiliary
+cookies sent by the browser. If the response sets a new `new_api_refresh`,
+paste that value in place of the one sent in the request.
 
 Use a separate provider login session for the plugin. The refresh cookie rotates
 on use; sharing the same session with a browser that also renews it can cause
@@ -157,10 +182,9 @@ enabled providers every 30 seconds and rotates a token when its known expiry is
 within one minute. A wallet click also renews before expiry or renews and
 retries once if authentication is rejected. Expiry is read from the JWT exp
 scheduling hint or the provider's access_expires_at; the provider still verifies
-authentication. Providers that do not return an expiry hint are rotated every
-10 minutes after the first successful renewal. The rotated access token and
-refresh cookie are written before the balance request, so a failed balance
-request cannot lose the new pair.
+authentication. If a saved tooken.club token has no known expiry, the first
+background check can renew it. Tokens with no expiry hint are rotated every
+10 minutes after the first successful renewal.
 
 The new access token and any replacement `Set-Cookie: new_api_refresh` value or
 JSON refresh token are saved atomically before requesting the balance. They
@@ -227,7 +251,7 @@ Clone and build:
 ```sh
 git clone https://github.com/mrzlab630/provider-balances-plugin.git
 cd provider-balances-plugin
-git checkout v0.7.0
+git checkout v0.8.0
 go test -race ./...
 node --check web/app.js
 node --check web/pricing.js
@@ -237,7 +261,7 @@ go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 The library is built inside the checkout (`build/` is ignored by git), not in
 a shared directory such as `/tmp`. The UI is embedded in the library; no
 frontend dependency installation is needed. The `v0.1.0` library filename is retained for existing installations;
-the plugin metadata reports **0.7.0**. Keep only one copy of the plugin in the
+the plugin metadata reports **0.8.0**. Keep only one copy of the plugin in the
 host's discovery directory.
 
 For a first installation, copy the built library to
@@ -315,10 +339,10 @@ The server stores provider credentials and cached balances in the configured
 parent directories have mode 0700. Back up this file as a secret.
 The file is limited to 8 MiB for both reading and writing; a save that would
 exceed it is rejected, so the plugin always loads after a restart.
-List/save API responses expose only has_token, never the stored credential.
-Blank credentials in the editor preserve the saved value when the provider type,
-URL and authentication mode remain the same. A new URL or API type requires
-re-entering credentials.
+List and save responses expose credential presence through `has_token` and
+`has_refresh_cookie`. Blank credential fields keep the saved values when the
+provider type, URL, authentication mode and applicable account identifiers
+match the saved record. See the provider setup sections for the account fields.
 
 The page and its static assets are public. Provider data and mutations are
 protected by the host's management authentication. No provider data is embedded
@@ -365,3 +389,7 @@ and checked in Chromium on desktop and mobile viewports,
 including adding a provider, masked credentials, blank saves, reloading,
 expired-session errors, zero balances, and both displayed amounts.
 No real AnyModel account was contacted by these tests.
+
+For the 0.8.0 integrations, live checks confirmed Tooken background renewal
+with rotation of the access token and refresh cookie, and an OrcaRouter
+workspace balance with the saved session Cookie and `New-Api-User` header.

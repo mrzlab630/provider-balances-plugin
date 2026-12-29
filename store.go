@@ -25,6 +25,7 @@ type provider struct {
 	AuthMode       string `json:"auth_mode"`
 	Token          string `json:"token"`
 	UserID         string `json:"user_id"`
+	WorkspaceID    string `json:"workspace_id,omitempty"`
 	Currency       string `json:"currency"`
 	CustomCurrency string `json:"custom_currency,omitempty"`
 	AutoRefresh    bool   `json:"auto_refresh"`
@@ -48,6 +49,7 @@ type providerView struct {
 	AuthMode         string     `json:"auth_mode"`
 	HasToken         bool       `json:"has_token"`
 	UserID           string     `json:"user_id"`
+	WorkspaceID      string     `json:"workspace_id,omitempty"`
 	Currency         string     `json:"currency"`
 	CustomCurrency   string     `json:"custom_currency,omitempty"`
 	AutoRefresh      bool       `json:"auto_refresh"`
@@ -143,7 +145,7 @@ func (store *providerStore) view(p provider) providerView {
 		}
 		display = &copy
 	}
-	return providerView{ID: p.ID, Name: p.Name, URL: p.URL, APIType: normalizedAPIType(p.APIType), AuthMode: p.AuthMode, HasToken: p.Token != "", UserID: p.UserID, Currency: p.Currency, CustomCurrency: p.CustomCurrency, AutoRefresh: p.AutoRefresh, HasRefreshCookie: p.RefreshCookie != "", TokenExpiresAt: p.TokenExpiresAt, TokenRefreshedAt: p.TokenRefreshedAt, Balance: display, LastError: p.LastError, AttemptedAt: p.AttemptedAt, Refreshing: store.busy[p.ID]}
+	return providerView{ID: p.ID, Name: p.Name, URL: p.URL, APIType: normalizedAPIType(p.APIType), AuthMode: p.AuthMode, HasToken: p.Token != "", UserID: p.UserID, WorkspaceID: p.WorkspaceID, Currency: p.Currency, CustomCurrency: p.CustomCurrency, AutoRefresh: p.AutoRefresh, HasRefreshCookie: p.RefreshCookie != "", TokenExpiresAt: p.TokenExpiresAt, TokenRefreshedAt: p.TokenRefreshedAt, Balance: display, LastError: p.LastError, AttemptedAt: p.AttemptedAt, Refreshing: store.busy[p.ID]}
 }
 
 func (store *providerStore) list() []providerView {
@@ -234,6 +236,9 @@ func (store *providerStore) save(p provider) (providerView, error) {
 func normalizeProviderInput(p *provider) error {
 	p.Name, p.Token, p.UserID = strings.TrimSpace(p.Name), strings.TrimSpace(p.Token), strings.TrimSpace(p.UserID)
 	p.APIType = normalizedAPIType(strings.TrimSpace(p.APIType))
+	if p.APIType != apiTypeOrcaRouter {
+		p.WorkspaceID = ""
+	}
 	switch p.APIType {
 	case apiTypeNewAPI:
 	case apiTypeAnyModel:
@@ -247,11 +252,25 @@ func normalizeProviderInput(p *provider) error {
 		if p.AuthMode != "bearer" {
 			return errTookenAuthMode
 		}
-		if p.AutoRefresh || p.RefreshCookie != "" || p.UserID != "" {
-			return errors.New("Для tooken.club достаточно Bearer-токена. Уберите New-Api-User и настройки автообновления New API")
+		if p.UserID != "" {
+			return errors.New("Для tooken.club поле New-Api-User не используется")
 		}
 		if strings.TrimSpace(p.URL) == "" {
 			p.URL = tookenURL
+		}
+	case apiTypeOrcaRouter:
+		if p.AuthMode != "cookie" {
+			return errOrcaRouterAuthMode
+		}
+		if p.AutoRefresh || p.RefreshCookie != "" {
+			return errors.New("Для OrcaRouter укажите Workspace ID, New-Api-User и Cookie сессии")
+		}
+		p.WorkspaceID = strings.TrimSpace(p.WorkspaceID)
+		if id, err := strconv.ParseUint(p.WorkspaceID, 10, 64); err != nil || id == 0 || len(p.WorkspaceID) > 20 {
+			return errors.New("Workspace ID OrcaRouter должен быть положительным числом из заголовка X-Workspace-Id")
+		}
+		if strings.TrimSpace(p.URL) == "" {
+			p.URL = orcaRouterURL
 		}
 	default:
 		return errors.New("Выберите поддерживаемый тип поставщика")
@@ -291,11 +310,17 @@ func normalizeProviderInput(p *provider) error {
 	if p.APIType == apiTypeTooken && p.URL != tookenURL {
 		return errors.New("Для tooken.club укажите https://tooken.club")
 	}
+	if p.APIType == apiTypeOrcaRouter && p.URL != orcaRouterURL {
+		return errors.New("Для OrcaRouter укажите " + orcaRouterURL)
+	}
 	if p.AuthMode != "bearer" && p.AuthMode != "cookie" {
 		return errors.New("Выберите способ авторизации")
 	}
-	if p.UserID != "" {
+	if p.UserID != "" || p.APIType == apiTypeOrcaRouter {
 		if id, err := strconv.ParseUint(p.UserID, 10, 63); err != nil || id == 0 {
+			if p.APIType == apiTypeOrcaRouter {
+				return errOrcaRouterUserID
+			}
 			return errors.New("New-Api-User должен быть положительным числом")
 		}
 	}
@@ -314,7 +339,10 @@ func normalizeProviderInput(p *provider) error {
 // balance when the edit does not change the identity they belong to; blank
 // credential fields in the editor mean "keep the saved value".
 func inheritSavedState(p *provider, old provider) {
-	if p.APIType != normalizedAPIType(old.APIType) || p.URL != old.URL {
+	if p.APIType != normalizedAPIType(old.APIType) || p.URL != old.URL || p.WorkspaceID != old.WorkspaceID {
+		return
+	}
+	if p.APIType == apiTypeOrcaRouter && old.UserID != "" && p.UserID != old.UserID {
 		return
 	}
 	if p.Token == "" && p.AuthMode == old.AuthMode {
@@ -345,6 +373,9 @@ func finalizeCredentials(p *provider) error {
 	}
 	if p.TokenExpiresAt == 0 && p.AuthMode == "bearer" {
 		p.TokenExpiresAt = bearerExpiry(p.Token)
+	}
+	if p.APIType == apiTypeOrcaRouter && !hasValidCookie(p.Token, "session") {
+		return errors.New("Для OrcaRouter скопируйте заголовок Cookie с непустой cookie session из запроса billing-alerts для этого Workspace ID")
 	}
 	if p.Token == "" && !p.AutoRefresh {
 		return errors.New("Укажите токен/cookie. При изменении URL или типа авторизации введите его заново")
@@ -411,7 +442,8 @@ func (store *providerStore) refresh(ctx context.Context, id string) (providerVie
 		if errFetch == nil {
 			result, errFetch = fetchBalance(ctx, p)
 		}
-		if errors.Is(errFetch, errAuthorization) && p.AutoRefresh && p.AuthMode == "bearer" && !renewed {
+		rejected := errors.Is(errFetch, errAuthorization) || errors.Is(errFetch, errTookenAuthorization)
+		if rejected && p.AutoRefresh && p.AuthMode == "bearer" && !renewed {
 			p, errFetch = store.renewBearer(ctx, id, revision)
 			if errFetch == nil {
 				result, errFetch = fetchBalance(ctx, p)
@@ -515,5 +547,9 @@ func needsBackgroundBearerRefresh(p provider) bool {
 	if p.TokenExpiresAt > 0 {
 		return false
 	}
-	return p.TokenRefreshedAt != nil && p.TokenRefreshedAt.Add(unknownExpiryRefreshInterval).Before(time.Now())
+	if p.TokenRefreshedAt == nil {
+		// Start renewing Tooken dashboard sessions even when the saved token has no expiry hint.
+		return p.APIType == apiTypeTooken
+	}
+	return p.TokenRefreshedAt.Add(unknownExpiryRefreshInterval).Before(time.Now())
 }
