@@ -1,9 +1,9 @@
 # Provider Balances for CLIProxyAPI
 
 A C ABI plugin with a Russian-language interface for New API, AnyModel,
-tooken.club and OrcaRouter account balances. It compares model prices from
-tooken.club, AnyModel, Byesu, NewAPI APIAW and OrcaRouter.
-Version **0.9.0**, tested with CLIProxyAPI **8.1.35** on Linux amd64.
+tooken.club, OrcaRouter and OpenUncensored balances. It compares model prices from
+tooken.club, AnyModel, Byesu, NewAPI APIAW, OrcaRouter and OpenUncensored.
+Version **0.10.0**, tested with CLIProxyAPI **8.1.35** on Linux amd64.
 
 Source: [mrzlab630/provider-balances-plugin](https://github.com/mrzlab630/provider-balances-plugin).
 See [CHANGELOG.md](CHANGELOG.md) for version history.
@@ -23,12 +23,20 @@ credential and clears the cached balance.
 ## Model prices
 
 Open **Цены моделей** to compare catalog prices from tooken.club, AnyModel,
-Byesu, NewAPI APIAW and OrcaRouter. The tab loads the catalogs when opened.
+Byesu, NewAPI APIAW, OrcaRouter and OpenUncensored. The tab loads the catalogs when opened.
 Use **Обновить цены** to fetch current prices. Search by model or choose a model
 type. Expand a result to see provider model IDs, routes or groups, unit rates, and available
 limits and statistics. The ranking shows the lowest eligible quote and the
 savings against the next distinct provider. Use the checkbox to require
 comparable quotes from at least two providers.
+
+Use **Только модели без цензуры (Uncensored)** to compare offers that carry
+that label. The plugin checks published model tags, variant names and explicit
+descriptions, including terms such as Abliterated and Heretic. It also uses
+the OpenUncensored text catalog to identify the same model by its exact ID or
+publisher-qualified ID across providers. Media offers use their own labels.
+When the filter is on, only matching offers count toward the lowest price and
+the comparison between providers.
 
 The **Топ по семействам** section lists Claude Opus, Claude Fable, GPT Astra and
 GPT Sol from newest to oldest by model version. Each version shows the lowest
@@ -65,6 +73,11 @@ management key as the balances page. Provider credentials stay server-side.
   models by name and shows the full OrcaRouter IDs in the offer details.
   Models with timed, tiered or otherwise parameter-dependent rates appear
   with a note when a quote cannot be calculated.
+- **OpenUncensored** uses the public endpoints for text, image and video from
+  its [model catalog](https://openuncensored.com/models). Text rates are
+  converted to USD per million tokens. Video quotes use the published total
+  for the selected duration and resolution. Image edit offers with a surcharge
+  for input images show the published rates without an estimated total.
 
 ## AnyModel
 
@@ -136,6 +149,19 @@ For the management API, set `api_type` to `orcarouter`, `auth_mode` to `cookie`,
 Cookie header. The host is supplied by the plugin. Changing either saved ID
 requires entering the Cookie again and clears the previous balance. When
 adding the user ID to an existing record, you can keep the saved Cookie.
+
+## OpenUncensored
+
+Select **OpenUncensored** and choose the key source. **Из настроек CLIProxyAPI**
+uses the first enabled API key for the `openuncensored` provider from the
+active configuration. Set `plugins.configs.provider-balances.cli_config_file`
+to the path to that configuration. The plugin reads the current key each time
+you check the balance. **Ввести API-ключ** uses the key you save for that card.
+
+The wallet sends the key in the JSON body of `POST /api/credits/balance` and
+displays `credits_cents / 100` in USD. For the management API, set `api_type`
+to `openuncensored` and `auth_mode` to `cli-config` or `api-key`. Pass
+the manual key in `token`.
 
 ## New API authentication
 
@@ -259,7 +285,7 @@ Clone and build:
 ```sh
 git clone https://github.com/mrzlab630/provider-balances-plugin.git
 cd provider-balances-plugin
-git checkout v0.9.0
+git checkout v0.10.0
 go test -race ./...
 node --check web/app.js
 node --check web/pricing.js
@@ -269,7 +295,7 @@ go build -buildmode=c-shared -o build/provider-balances-v0.1.0.so .
 The library is built inside the checkout (`build/` is ignored by git), not in
 a shared directory such as `/tmp`. The UI is embedded in the library; no
 frontend dependency installation is needed. The `v0.1.0` library filename is retained for existing installations;
-the plugin metadata reports **0.9.0**. Keep only one copy of the plugin in the
+the plugin metadata reports **0.10.0**. Keep only one copy of the plugin in the
 host's discovery directory.
 
 For a first installation, copy the built library to
@@ -404,3 +430,8 @@ workspace balance with the saved session Cookie and `New-Api-User` header.
 
 For 0.9.0, a live refresh loaded all five pricing catalogs and found
 comparable OrcaRouter offers in the tooken.club, Byesu and NewAPI APIAW catalogs.
+
+For 0.10.0, live checks verified the OpenUncensored balance and all three public
+model catalogs. Chromium checks covered the Uncensored filter on desktop and
+mobile, including a model variant with comparable offers from OpenUncensored
+and tooken.club.

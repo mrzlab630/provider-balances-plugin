@@ -56,10 +56,10 @@ func decodeTookenPricing(raw []byte) ([]modelOffer, error) {
 		Success bool `json:"success"`
 		Data    struct {
 			Models []struct {
+				pricingModelLabels
 				ID          string               `json:"id"`
 				Ready       *bool                `json:"ready"`
 				APIDisabled bool                 `json:"api_disabled"`
-				Tags        string               `json:"tags"`
 				Rates       []*float64           `json:"rates"`
 				Providers   []tookenPricingRoute `json:"providers"`
 			} `json:"models"`
@@ -76,22 +76,23 @@ func decodeTookenPricing(raw []byte) ([]modelOffer, error) {
 		start := len(offers)
 		for _, route := range model.Providers {
 			if !route.Disabled {
-				offers = appendTookenOffers(offers, model.ID, model.Tags, route)
+				offers = appendTookenOffers(offers, model.ID, model.pricingModelLabels, route)
 			}
 		}
 		if len(offers) == start && len(model.Providers) == 0 {
-			offers = appendTookenOffers(offers, model.ID, model.Tags, tookenPricingRoute{Rates: model.Rates})
+			offers = appendTookenOffers(offers, model.ID, model.pricingModelLabels, tookenPricingRoute{Rates: model.Rates})
 		}
 	}
 	return offers, nil
 }
 
-func appendTookenOffers(offers []modelOffer, id, tags string, route tookenPricingRoute) []modelOffer {
+func appendTookenOffers(offers []modelOffer, id string, labels pricingModelLabels, route tookenPricingRoute) []modelOffer {
 	offer := modelOffer{
 		Model: modelName(id), ID: id, Kind: "llm",
 		Context: route.Capabilities.Context, MaxOutput: route.Capabilities.Output,
 		LatencyMS: scaledPrice(route.Latency, 1), SuccessRate: scaledPrice(route.Success, 1),
 	}
+	labels.apply(&offer, false)
 	if route.ID > 0 {
 		offer.Variant = "Маршрут №" + strconv.Itoa(route.ID)
 	}
@@ -131,6 +132,8 @@ func appendTookenOffers(offers []modelOffer, id, tags string, route tookenPricin
 		offer.Rates = []tokenPrice{scaledTokenPrice(price, 1)}
 		return append(offers, offer)
 	}
+	var tags string
+	_ = json.Unmarshal(labels.Tags, &tags)
 	for _, tag := range strings.Split(tags, ",") {
 		switch strings.TrimSpace(tag) {
 		case "audio", "image", "video":

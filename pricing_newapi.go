@@ -10,6 +10,7 @@ import (
 )
 
 type newAPIPricingRow struct {
+	pricingModelLabels
 	ID              string            `json:"model_name"`
 	QuotaType       *int              `json:"quota_type"`
 	ModelRatio      *float64          `json:"model_ratio"`
@@ -87,6 +88,7 @@ func decodeNewAPIPricing(raw []byte) ([]modelOffer, error) {
 
 func newAPIBaseOffers(row newAPIPricingRow) []modelOffer {
 	offer := modelOffer{ID: row.ID, Model: modelName(row.ID), Kind: "llm"}
+	row.pricingModelLabels.apply(&offer, false)
 	display := row.DisplayPricing
 	if (display.Unit == "image" || display.Unit == "second") && len(display.Rates) > 0 {
 		offer.Kind, offer.Unit = "image", display.Unit

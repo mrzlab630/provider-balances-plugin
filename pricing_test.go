@@ -98,6 +98,12 @@ func TestManagementPricingFallsBackToPublicTookenCatalog(t *testing.T) {
 				t.Error("missing saved OrcaRouter credentials or workspace ID")
 			}
 			body = `{"success":true,"workspace_id":42,"effective_group_ratio":1.2,"workspace_discount":0.9,"model_discounts":{"anthropic/claude-opus-5.6":0.5},"data":[{"model_name":"anthropic/claude-opus-5.6","quota_type":0,"model_ratio":2.5,"completion_ratio":5,"cache_ratio":0.1,"context_length":1000000,"max_completion_tokens":128000}]}`
+		case openUncensoredAPI + "/v1/models":
+			body = `{"data":[{"id":"test-text-4.1","available":true,"context_length":1024,"pricing":{"prompt":"0","completion":"0.000002"}},{"id":"unavailable","available":false,"pricing":{"prompt":"0"}}]}`
+		case openUncensoredAPI + "/v1/images/models":
+			body = `{"data":[{"id":"test-image","price_per_image_usd":0.04},{"id":"test-edit","price_per_image_usd":0.0255,"price_per_input_image_usd":0.0102}]}`
+		case openUncensoredAPI + "/v1/videos/models":
+			body = `{"data":[{"id":"test-video","input_image":"required","price_per_clip_usd":0.17,"prices":[{"seconds":5,"resolution":"768p","usd":0.17},{"seconds":7,"resolution":"768p","usd":0.26},{"seconds":5,"resolution":"480p","usd":0.14}]}]}`
 		default:
 			t.Errorf("unexpected request to %s", req.URL)
 			status = 500
@@ -109,7 +115,7 @@ func TestManagementPricingFallsBackToPublicTookenCatalog(t *testing.T) {
 	var payload struct {
 		Catalogs []pricingCatalog `json:"catalogs"`
 	}
-	if response.StatusCode != 200 || json.Unmarshal(response.Body, &payload) != nil || len(payload.Catalogs) != 5 {
+	if response.StatusCode != 200 || json.Unmarshal(response.Body, &payload) != nil || len(payload.Catalogs) != 6 {
 		t.Fatalf("unexpected response status %d", response.StatusCode)
 	}
 	tooken := payload.Catalogs[0]
@@ -135,6 +141,23 @@ func TestManagementPricingFallsBackToPublicTookenCatalog(t *testing.T) {
 	expectPrice(t, offer.Rates[0].Input, 3)
 	expectPrice(t, offer.Rates[0].Output, 15)
 	expectPrice(t, offer.Rates[0].CacheRead, 0.3)
+	open := payload.Catalogs[5]
+	if open.Provider != "OpenUncensored" || open.Error != "" || len(open.Offers) != 5 {
+		t.Fatalf("unexpected OpenUncensored catalog: %+v", open)
+	}
+	text, image, edit, video := open.Offers[0], open.Offers[1], open.Offers[2], open.Offers[3]
+	if text.Model != "test-text-4-1" || text.Context != 1024 || len(text.Rates) != 1 || text.Rates[0].CacheRead != nil {
+		t.Fatalf("unexpected OpenUncensored text offer: %+v", text)
+	}
+	expectPrice(t, text.Rates[0].Input, 0)
+	expectPrice(t, text.Rates[0].Output, 2)
+	expectPrice(t, image.Price, 0.04)
+	if edit.Price != nil || !strings.Contains(edit.Note, "$0.0102") {
+		t.Fatalf("unexpected OpenUncensored image edit offer: %+v", edit)
+	}
+	if video.Profile != "768p" || video.ClipPrices[5] != 0.17 || video.ClipPrices[7] != 0.26 || open.Offers[4].ClipPrices[5] != 0.14 {
+		t.Fatalf("unexpected OpenUncensored video offers: %+v", open.Offers[3:])
+	}
 	if strings.Contains(string(response.Body), "example-token") || strings.Contains(string(response.Body), "example-session") || strings.Contains(string(response.Body), "private-error") {
 		t.Fatal("catalog response exposed the credential or upstream error body")
 	}

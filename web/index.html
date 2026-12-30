@@ -36,6 +36,7 @@
         <div class="pricing-filter pricing-token-filter"><label for="pricing-output">Выходные токены</label><input id="pricing-output" type="number" min="0" max="1000000000" step="1" value="25000"></div>
         <div class="pricing-filter pricing-token-filter"><label for="pricing-cache">Доля чтения кэша, %</label><input id="pricing-cache" type="number" min="0" max="100" value="0"></div>
         <div id="pricing-video-filter" class="pricing-filter" hidden><label for="pricing-seconds">Длительность, с</label><input id="pricing-seconds" type="number" min="1" max="3600" step="1" value="5"></div>
+        <label class="checkbox-label pricing-only" for="pricing-uncensored"><input id="pricing-uncensored" type="checkbox" role="switch">Только модели без цензуры (Uncensored)</label>
         <label class="checkbox-label pricing-only" for="pricing-comparable"><input id="pricing-comparable" type="checkbox">Только с сопоставимыми ценами от двух поставщиков</label>
       </div>
       <ul id="pricing-sources" class="pricing-sources" aria-label="Каталоги"></ul>
@@ -52,7 +53,7 @@
       <section class="panel"><h3 id="editor-title">Новый поставщик</h3>
         <form id="provider-form">
           <label for="provider-name">Имя поставщика</label><input id="provider-name" required maxlength="200" placeholder="Например, My Provider">
-          <label for="api-type">Тип поставщика</label><select id="api-type"><option value="new-api">New API</option><option value="anymodel">AnyModel</option><option value="tooken">tooken.club</option><option value="orcarouter">OrcaRouter</option></select>
+          <label for="api-type">Тип поставщика</label><select id="api-type"><option value="new-api">New API</option><option value="anymodel">AnyModel</option><option value="tooken">tooken.club</option><option value="orcarouter">OrcaRouter</option><option value="openuncensored">OpenUncensored</option></select>
           <p class="hint" id="api-type-hint">Баланс аккаунта поставщика на базе New API. Вход через токен доступа (Bearer); Cookie — только для старых версий.</p>
           <div id="provider-url-settings"><label for="provider-url">URL сайта</label><input id="provider-url" type="url" required placeholder="https://provider.example"><p class="hint" id="provider-url-hint">Адрес сайта личного кабинета. Без /console и /api/user/self.</p></div>
           <div id="orca-workspace-settings" hidden>
@@ -120,7 +121,7 @@
           </select>
           <p class="hint" id="currency-hint">В режиме «Авто» используется валюта поставщика. Если она не указана, показываются единицы баланса.</p>
           <div id="custom-currency-field" hidden><label for="custom-currency">Своя валюта · обозначение</label><input id="custom-currency" maxlength="24" placeholder="Например, CR, 💎 или баллы" autocomplete="off" spellcheck="false" disabled><p class="hint">До 24 символов: знак, код, слово или эмодзи.</p></div>
-          <label for="auth-mode">Способ авторизации</label><select id="auth-mode"><option value="bearer">Authorization · Bearer-токен</option><option value="cookie">Cookie сессии</option></select>
+          <label for="auth-mode" id="auth-mode-label">Способ авторизации</label><select id="auth-mode"><option value="bearer">Authorization · Bearer-токен</option><option value="cookie">Cookie сессии</option><option value="cli-config" hidden disabled>Из настроек CLIProxyAPI</option><option value="api-key" hidden disabled>Ввести API-ключ</option></select>
           <label for="provider-token" id="token-label">Токен доступа</label><input id="provider-token" type="password" autocomplete="new-password" maxlength="16384" spellcheck="false"><p class="hint" id="token-hint">Новые версии New API: создайте в личном кабинете токен доступа с правом profile:read — он не требует обновления. Старые версии: значение Authorization из запроса /api/user/self в DevTools → Network.</p>
           <div id="bearer-refresh-settings">
             <label class="checkbox-label" for="auto-refresh"><input id="auto-refresh" type="checkbox">Автоматически обновлять Bearer-токен</label>

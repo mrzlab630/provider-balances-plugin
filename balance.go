@@ -98,6 +98,8 @@ func fetchBalance(ctx context.Context, provider provider) (*balance, error) {
 		return fetchTookenBalance(ctx, provider)
 	case apiTypeOrcaRouter:
 		return fetchOrcaRouterBalance(ctx, provider)
+	case apiTypeOpenUncensored:
+		return fetchOpenUncensoredBalance(ctx, provider.Token)
 	}
 	req, err := newJSONRequest(ctx, http.MethodGet, provider.URL+"/api/user/self", nil)
 	if err != nil {
