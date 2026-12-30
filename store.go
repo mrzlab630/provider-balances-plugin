@@ -69,14 +69,15 @@ type providerView struct {
 var maxDataFileSize int64 = 8 << 20
 
 type providerStore struct {
-	mu        sync.Mutex
-	path      string
-	providers []provider
-	busy      map[string]bool
-	renewing  map[string]bool
-	renewDone map[string]chan struct{}
-	retryAt   map[string]time.Time
-	revisions map[string]uint64
+	mu            sync.Mutex
+	path          string
+	cliConfigFile string
+	providers     []provider
+	busy          map[string]bool
+	renewing      map[string]bool
+	renewDone     map[string]chan struct{}
+	retryAt       map[string]time.Time
+	revisions     map[string]uint64
 }
 
 func openStore(path string) (*providerStore, error) {
@@ -217,6 +218,11 @@ func (store *providerStore) save(p provider) (providerView, error) {
 	if err := finalizeCredentials(&p); err != nil {
 		return providerView{}, err
 	}
+	if p.AuthMode == authModeCLIConfig {
+		if _, err := readOpenUncensoredKey(store.cliConfigFile); err != nil {
+			return providerView{}, err
+		}
+	}
 	var err error
 	if index < 0 {
 		err = store.persist(append(slices.Clone(store.providers), p))
@@ -272,6 +278,22 @@ func normalizeProviderInput(p *provider) error {
 		if strings.TrimSpace(p.URL) == "" {
 			p.URL = orcaRouterURL
 		}
+	case apiTypeOpenUncensored:
+		if p.AuthMode == "" {
+			p.AuthMode = authModeCLIConfig
+			if p.Token != "" {
+				p.AuthMode = authModeAPIKey
+			}
+		}
+		if p.AuthMode != authModeAPIKey && p.AuthMode != authModeCLIConfig {
+			return errors.New("Выберите источник API-ключа OpenUncensored")
+		}
+		if p.AutoRefresh || p.RefreshCookie != "" || p.UserID != "" || (p.AuthMode == authModeCLIConfig && p.Token != "") {
+			return errors.New("Укажите API-ключ OpenUncensored вручную или выберите ключ из конфигурации CLIProxyAPI")
+		}
+		if strings.TrimSpace(p.URL) == "" {
+			p.URL = openUncensoredURL
+		}
 	default:
 		return errors.New("Выберите поддерживаемый тип поставщика")
 	}
@@ -312,6 +334,15 @@ func normalizeProviderInput(p *provider) error {
 	}
 	if p.APIType == apiTypeOrcaRouter && p.URL != orcaRouterURL {
 		return errors.New("Для OrcaRouter укажите " + orcaRouterURL)
+	}
+	if p.APIType == apiTypeOpenUncensored {
+		if p.URL != openUncensoredURL {
+			return errors.New("Для OpenUncensored укажите " + openUncensoredURL)
+		}
+		if len(p.Token) > 16384 || strings.ContainsAny(p.Token, "\r\n") {
+			return errors.New("Скопируйте значение API-ключа OpenUncensored без переносов строк")
+		}
+		return nil
 	}
 	if p.AuthMode != "bearer" && p.AuthMode != "cookie" {
 		return errors.New("Выберите способ авторизации")
@@ -364,6 +395,12 @@ func inheritSavedState(p *provider, old provider) {
 
 // finalizeCredentials applies the checks that depend on the merged record.
 func finalizeCredentials(p *provider) error {
+	if p.APIType == apiTypeOpenUncensored {
+		if p.AuthMode == authModeAPIKey && p.Token == "" {
+			return errOpenUncensoredKey
+		}
+		return nil
+	}
 	if p.AutoRefresh && p.RefreshCookie == "" {
 		return errors.New("Для автообновления нужна cookie new_api_refresh. При изменении URL или пользователя введите её заново")
 	}
@@ -430,6 +467,7 @@ func (store *providerStore) refresh(ctx context.Context, id string) (providerVie
 		}
 		store.busy[id] = true
 		p, revision := store.providers[index], store.revisions[id]
+		cliConfigFile := store.cliConfigFile
 		store.mu.Unlock()
 		// A single deadline covers renewal, one authorization retry and balance/status.
 		renewed := false
@@ -440,7 +478,15 @@ func (store *providerStore) refresh(ctx context.Context, id string) (providerVie
 			renewed = true
 		}
 		if errFetch == nil {
-			result, errFetch = fetchBalance(ctx, p)
+			if p.APIType == apiTypeOpenUncensored && p.AuthMode == authModeCLIConfig {
+				var key string
+				key, errFetch = readOpenUncensoredKey(cliConfigFile)
+				if errFetch == nil {
+					result, errFetch = fetchOpenUncensoredBalance(ctx, key)
+				}
+			} else {
+				result, errFetch = fetchBalance(ctx, p)
+			}
 		}
 		rejected := errors.Is(errFetch, errAuthorization) || errors.Is(errFetch, errTookenAuthorization)
 		if rejected && p.AutoRefresh && p.AuthMode == "bearer" && !renewed {

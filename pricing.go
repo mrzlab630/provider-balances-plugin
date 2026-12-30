@@ -24,21 +24,26 @@ type tokenPrice struct {
 }
 
 type modelOffer struct {
-	Model       string       `json:"model"`
-	ID          string       `json:"id"`
-	Kind        string       `json:"kind"`
-	Unit        string       `json:"unit,omitempty"`
-	Variant     string       `json:"variant,omitempty"`
-	Profile     string       `json:"profile,omitempty"`
-	Rates       []tokenPrice `json:"rates,omitempty"`
-	Price       *float64     `json:"price,omitempty"`
-	Context     int          `json:"context,omitempty"`
-	MaxOutput   int          `json:"max_output,omitempty"`
-	Durations   []int        `json:"durations,omitempty"`
-	Reference   bool         `json:"reference_video,omitempty"`
-	LatencyMS   *float64     `json:"latency_ms,omitempty"`
-	SuccessRate *float64     `json:"success_rate,omitempty"`
-	Note        string       `json:"note,omitempty"`
+	Model       string          `json:"model"`
+	ID          string          `json:"id"`
+	Kind        string          `json:"kind"`
+	Unit        string          `json:"unit,omitempty"`
+	Variant     string          `json:"variant,omitempty"`
+	Profile     string          `json:"profile,omitempty"`
+	Rates       []tokenPrice    `json:"rates,omitempty"`
+	Price       *float64        `json:"price,omitempty"`
+	Context     int             `json:"context,omitempty"`
+	MaxOutput   int             `json:"max_output,omitempty"`
+	Durations   []int           `json:"durations,omitempty"`
+	ClipPrices  map[int]float64 `json:"clip_prices,omitempty"`
+	Reference   bool            `json:"reference_video,omitempty"`
+	LatencyMS   *float64        `json:"latency_ms,omitempty"`
+	SuccessRate *float64        `json:"success_rate,omitempty"`
+	Note        string          `json:"note,omitempty"`
+	Uncensored  bool            `json:"uncensored,omitempty"`
+
+	publisher          string
+	explicitlyCensored bool
 }
 
 type pricingCatalog struct {
@@ -68,14 +73,16 @@ func (store *providerStore) pricing(ctx context.Context) []pricingCatalog {
 	orcaRouter := store.pricingAccount(apiTypeOrcaRouter, orcaRouterURL, "cookie")
 	store.mu.Unlock()
 
-	catalogs := make([]pricingCatalog, 5)
+	catalogs := make([]pricingCatalog, 6)
 	var wg sync.WaitGroup
 	wg.Go(func() { catalogs[0] = loadTookenPricing(ctx, tooken) })
 	wg.Go(func() { catalogs[1] = loadAnyModelPricing(ctx, anyModel) })
 	wg.Go(func() { catalogs[2] = loadNewAPIPricing(ctx, "Byesu", byesuPricingURL) })
 	wg.Go(func() { catalogs[3] = loadNewAPIPricing(ctx, "NewAPI APIAW", apiawPricingURL) })
 	wg.Go(func() { catalogs[4] = loadOrcaRouterPricing(ctx, orcaRouter) })
+	wg.Go(func() { catalogs[5] = loadOpenUncensoredPricing(ctx) })
 	wg.Wait()
+	matchUncensoredTextVariants(catalogs[:5], catalogs[5].Offers)
 	return catalogs
 }
 

@@ -45,17 +45,18 @@ function offerQuote(offer, workload) {
     if (workload.seconds == null || (offer.durations?.length && !offer.durations.includes(workload.seconds))) {
       return {cost: null, reason: 'Недоступная длительность'};
     }
+    if (offer.clip_prices) return {cost: offer.clip_prices[workload.seconds] ?? null};
     const cost = offer.price == null ? null : offer.price * workload.seconds;
     return {cost: Number.isFinite(cost) ? cost : null};
   }
   return {cost: offer.price ?? null};
 }
 
-function pricingGroups(catalogs, kind, query, workload) {
+function pricingGroups(catalogs, kind, query, workload, onlyUncensored = false) {
   const groups = new Map();
   for (const catalog of catalogs) {
     for (const offer of catalog.offers ?? []) {
-      if (kind && offer.kind !== kind) continue;
+      if ((kind && offer.kind !== kind) || (onlyUncensored && !offer.uncensored)) continue;
       const key = JSON.stringify([offer.model, offer.kind, offer.unit || '', offer.profile || '']);
       if (!groups.has(key)) groups.set(key, []);
       const {cost, rates, reason} = offerQuote(offer, workload);
@@ -171,6 +172,7 @@ function renderPricingGroup(group, expanded) {
   const profile = best.unit === 'second' ? 'за видео' : best.unit === 'token' ? 'за запрос' : pricingUnits[best.unit];
   const title = element('strong', '', label);
   const headline = element('span', 'price-headline');
+  if (best.uncensored) headline.append(element('span', 'price-uncensored', 'Uncensored'));
   if (best.cost != null) {
     headline.append(element('span', '', `${best.provider} · ${priceUSD(best.cost)}${profile ? ' ' + profile : ''}`));
     if (next && saving > 0) {
@@ -196,7 +198,9 @@ function renderPricingGroup(group, expanded) {
   for (const offer of offers) {
     const row = body.insertRow();
     const identity = row.insertCell();
-    identity.append(element('strong', '', offer.provider), element('div', 'muted', offer.id));
+    identity.append(element('strong', '', offer.provider));
+    if (offer.uncensored) identity.append(element('span', 'price-uncensored', 'Uncensored'));
+    identity.append(element('div', 'muted', offer.id));
     if (offer.variant) identity.append(element('div', 'muted', offer.variant));
     const cost = row.insertCell();
     cost.textContent = priceUSD(offer.cost);
@@ -206,6 +210,9 @@ function renderPricingGroup(group, expanded) {
       tariff.append(element('div', 'muted', 'За 1 млн токенов'));
       tariff.append(element('div', '', `Ввод ${priceUSD(offer.rates.input)} · вывод ${priceUSD(offer.rates.output)}`));
       if (offer.rates.cache_read != null) tariff.append(element('div', 'muted', `Чтение кэша ${priceUSD(offer.rates.cache_read)}`));
+    } else if (offer.clip_prices) {
+      tariff.textContent = offer.cost == null ? '—' : priceUSD(offer.cost) + ' за клип';
+      if (offer.note) tariff.append(element('div', 'muted', offer.note));
     } else {
       tariff.textContent = offer.price == null ? (offer.note || '—') : [priceUSD(offer.price), pricingUnits[offer.unit]].filter(Boolean).join(' ');
       if (offer.price != null && offer.note) tariff.append(element('div', 'muted', offer.note));
@@ -225,6 +232,7 @@ function renderPricingGroup(group, expanded) {
 
 function renderPricing() {
   const kind = $('pricing-kind').value;
+  const onlyUncensored = $('pricing-uncensored').checked;
   for (const field of document.querySelectorAll('.pricing-token-filter')) field.hidden = !['', 'llm', 'decision'].includes(kind);
   $('pricing-video-filter').hidden = !!kind && kind !== 'video';
   $('pricing-reload').disabled = pricingPending;
@@ -234,8 +242,10 @@ function renderPricing() {
   const sourceList = $('pricing-sources');
   sourceList.replaceChildren();
   for (const catalog of pricingCatalogs ?? []) {
-    const count = new Set((catalog.offers ?? []).map(offer => offer.id)).size;
-    const text = catalog.error || `${count} моделей. ${catalog.notice ?? ''}`.trim();
+    const offers = (catalog.offers ?? []).filter(offer => !onlyUncensored || offer.uncensored);
+    const count = new Set(offers.map(offer => offer.id)).size;
+    const modelCount = onlyUncensored ? `Моделей Uncensored: ${count}.` : `Моделей: ${count}.`;
+    const text = catalog.error || `${modelCount} ${catalog.notice ?? ''}`.trim();
     const item = element('li', catalog.error ? 'price-source-error' : '');
     item.append(element('strong', '', catalog.provider), element('span', 'muted', text));
     if (catalog.checked_at) item.title = `Обновлено ${new Date(catalog.checked_at).toLocaleString('ru-RU')}`;
@@ -243,13 +253,13 @@ function renderPricing() {
   }
   const workload = {input: pricingInput('pricing-input'), output: pricingInput('pricing-output'), cache: pricingInput('pricing-cache'), seconds: pricingInput('pricing-seconds')};
   const query = pricingSearch($('pricing-query').value);
-  const groups = pricingGroups(pricingCatalogs ?? [], kind, query, workload);
+  const groups = pricingGroups(pricingCatalogs ?? [], kind, query, workload, onlyUncensored);
   const visible = groups.filter(group => !$('pricing-comparable').checked || group.next);
   const results = $('pricing-results');
   const expanded = new Set(Array.from(results.querySelectorAll('details[open]'), item => item.dataset.priceKey));
   const cards = new Map(visible.map(group => [group.key, renderPricingGroup(group, expanded)]));
   results.replaceChildren(...cards.values());
-  renderPricingFamilies(visible, cards, groups.length && !query && (!kind || kind === 'llm'));
+  renderPricingFamilies(visible, cards, !onlyUncensored && groups.length && !query && (!kind || kind === 'llm'));
   const message = pricingPending ? 'Загружаем каталоги поставщиков…' : pricingError || (pricingCatalogs && !visible.length ? 'По выбранным параметрам нет предложений.' : '');
   $('pricing-state').textContent = message;
   $('pricing-state').hidden = !message;
@@ -287,6 +297,6 @@ $('pricing-tab').addEventListener('click', () => {
 });
 $('pricing-reload').addEventListener('click', loadPricing);
 $('logout').addEventListener('click', resetPricing);
-for (const id of ['pricing-query', 'pricing-kind', 'pricing-input', 'pricing-output', 'pricing-cache', 'pricing-seconds', 'pricing-comparable']) {
+for (const id of ['pricing-query', 'pricing-kind', 'pricing-input', 'pricing-output', 'pricing-cache', 'pricing-seconds', 'pricing-uncensored', 'pricing-comparable']) {
   $(id).addEventListener('input', renderPricing);
 }

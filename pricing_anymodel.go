@@ -8,6 +8,7 @@ import (
 )
 
 type anyModelPricingRow struct {
+	pricingModelLabels
 	ID        string `json:"id"`
 	OwnedBy   string `json:"owned_by"`
 	Kind      string `json:"kind"`
@@ -77,6 +78,7 @@ func decodeAnyModelPricing(raw []byte, creditsPerUSD float64) ([]modelOffer, err
 			id = strings.TrimPrefix(id, row.OwnedBy+"/")
 		}
 		offer := modelOffer{Model: modelName(id), ID: row.ID, Kind: row.Kind, Unit: row.Billing.Unit, Context: row.Context, MaxOutput: row.MaxOutput}
+		row.pricingModelLabels.apply(&offer, false)
 		if offer.Kind == "" {
 			offer.Kind = "llm"
 		}

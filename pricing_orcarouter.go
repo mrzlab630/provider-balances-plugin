@@ -88,6 +88,7 @@ func orcaRouterOffer(row orcaRouterPricingRow, factor float64) modelOffer {
 		id = name
 	}
 	offer := modelOffer{ID: row.ID, Model: modelName(id), Kind: "llm", Context: row.Context, MaxOutput: row.MaxOutput}
+	row.pricingModelLabels.apply(&offer, false)
 	switch {
 	case slices.Contains(row.Endpoints, "openai-video"), slices.Contains(row.OutputModalities, "video"):
 		offer.Kind = "video"

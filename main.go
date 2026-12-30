@@ -32,7 +32,7 @@ import (
 )
 
 const pluginID = "provider-balances"
-const pluginVersion = "0.9.0"
+const pluginVersion = "0.10.0"
 const pluginRepository = "https://github.com/mrzlab630/provider-balances-plugin"
 const apiPath = "/v0/management/provider-balances"
 const resourcePath = "/v0/resource/plugins/provider-balances"
@@ -140,7 +140,8 @@ func dispatch(method string, raw []byte) (any, error) {
 			return nil, errors.New("invalid plugin configuration")
 		}
 		var cfg struct {
-			DataFile string `yaml:"data_file"`
+			DataFile      string `yaml:"data_file"`
+			CLIConfigFile string `yaml:"cli_config_file"`
 		}
 		if err := yaml.Unmarshal(request.ConfigYAML, &cfg); err != nil {
 			return nil, errors.New("invalid plugin configuration")
@@ -151,6 +152,12 @@ func dispatch(method string, raw []byte) (any, error) {
 		path, err := filepath.Abs(cfg.DataFile)
 		if err != nil {
 			return nil, errors.New("invalid data_file path")
+		}
+		if cfg.CLIConfigFile != "" {
+			cfg.CLIConfigFile, err = filepath.Abs(cfg.CLIConfigFile)
+			if err != nil {
+				return nil, errors.New("invalid cli_config_file path")
+			}
 		}
 		runtimeState.Lock()
 		defer runtimeState.Unlock()
@@ -170,16 +177,19 @@ func dispatch(method string, raw []byte) (any, error) {
 				store.autoRefreshLoop(refreshCtx)
 			}()
 		}
+		runtimeState.store.mu.Lock()
+		runtimeState.store.cliConfigFile = cfg.CLIConfigFile
+		runtimeState.store.mu.Unlock()
 		return map[string]any{
 			// Schema 6 returns JSON strings unchanged; the UI renders them as text.
 			"schema_version": 6,
 			"metadata": map[string]any{
 				"Name": pluginID, "Version": pluginVersion, "Author": "local",
 				"GitHubRepository": pluginRepository,
-				"ConfigFields": []any{map[string]string{
-					"Name": "data_file", "Type": "string",
-					"Description": "Server file for provider credentials and saved balances. Default: data/provider-balances.json",
-				}},
+				"ConfigFields": []map[string]string{
+					{"Name": "data_file", "Type": "string", "Description": "Server file for provider credentials and saved balances. Default: data/provider-balances.json"},
+					{"Name": "cli_config_file", "Type": "string", "Description": "Optional active CLIProxyAPI configuration for the OpenUncensored API key"},
+				},
 			},
 			"capabilities": map[string]bool{"management_api": true},
 		}, nil

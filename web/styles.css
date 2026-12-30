@@ -25,6 +25,8 @@
 .price-summary strong{margin-right:12px}
 .price-headline{display:inline-flex;flex-wrap:wrap;gap:4px 10px;font-size:13px;font-variant-numeric:tabular-nums}
 .price-saving{color:var(--accent);font-weight:600}
+.price-uncensored{display:inline-block;margin-inline-end:6px;border-radius:4px;padding:0 6px;background:var(--accent-soft);color:var(--accent);font-size:11px;font-weight:600}
+.price-table .price-uncensored{margin-inline:8px 0}
 .price-table-wrap{overflow-x:auto;border-top:1px solid var(--border)}
 .price-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
 .price-table th,.price-table td{text-align:left;vertical-align:top;padding:9px 16px;overflow-wrap:anywhere;min-width:110px}

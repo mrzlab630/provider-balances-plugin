@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0 — 2026-12-30
+
+- Add OpenUncensored balances in USD, using a key from the active CLIProxyAPI
+  configuration or a key entered for the balance card.
+- Compare public OpenUncensored text, image and video prices. Use the
+  published clip price for the selected duration and resolution.
+- Add an Uncensored filter and offer labels. Use catalog metadata and exact
+  text model variants, including models without an `uncensored` suffix.
+  Compare prices among matching offers when the filter is enabled.
+
 ## 0.9.0 — 2026-12-29
 
 - Add OrcaRouter to model price comparison using the workspace and session
